@@ -39,7 +39,9 @@ def normalize_edge_tags(data: dict[str, Any]) -> dict[str, str | None]:
     }
 
 def city_bike_edge_weight(
-    data: dict[str, Any]
+    data: dict[str, Any],
+    is_reverse: bool = False,
+    oneway_penalty: float = float("inf")
 ) -> float:
     base_weight = float(data.get("length", 0.0) or 0.0)
     if base_weight <= 0:
@@ -48,7 +50,9 @@ def city_bike_edge_weight(
     bike_weight = compute_edge_weight(
         data = data,
         base_weight = base_weight,
-        surface_multipliers = CITY_BIKE_SURFACE_MULTIPLIERS
+        surface_multipliers = CITY_BIKE_SURFACE_MULTIPLIERS,
+        is_reverse = is_reverse,
+        oneway_penalty = oneway_penalty
     )
 
     tags = normalize_edge_tags(data)
@@ -67,7 +71,9 @@ def city_bike_edge_weight(
     return bike_weight * multiplier
 
 def mountain_bike_edge_weight(
-    data: dict[str, Any]
+    data: dict[str, Any],
+    is_reverse: bool = False,
+    oneway_penalty: float = float("inf")
 ) -> float:
     base_weight = float(data.get("length", 0.0) or 0.0)
     if base_weight <= 0:
@@ -76,7 +82,9 @@ def mountain_bike_edge_weight(
     bike_weight = compute_edge_weight(
         data = data,
         base_weight = base_weight,
-        surface_multipliers = MOUNTAIN_BIKE_SURFACE_MULTIPLIERS
+        surface_multipliers = MOUNTAIN_BIKE_SURFACE_MULTIPLIERS,
+        is_reverse = is_reverse,
+        oneway_penalty = oneway_penalty
     )
 
     tags = normalize_edge_tags(data)
@@ -94,10 +102,33 @@ def mountain_bike_edge_weight(
 
     return bike_weight * multiplier
 
+def _is_oneway(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, list):
+        return any(_is_oneway(item) for item in value)
+    if isinstance(value, str):
+        return value.strip().lower() in {"true", "yes", "1", "oneway", "reversible"}
+    return False
+
+def oneway_cost_multiplier(
+    data: dict[str, Any],
+    *,
+    is_reverse: bool = False,
+    oneway_penalty: float = float("inf")
+) -> float:
+    if is_reverse and _is_oneway(data.get("oneway", False)):
+        return float(oneway_penalty)
+    return 1.0
+
 def compute_edge_weight(
     data: dict[str, Any],
     base_weight: float = 1.0,
-    surface_multipliers: dict[str, float] | None = None
+    surface_multipliers: dict[str, float] | None = None,
+    is_reverse: bool = False,
+    oneway_penalty: float = float("inf")
 ) -> float:
     multipliers = surface_multipliers or {
         "asphalt": 1.0,
@@ -112,4 +143,8 @@ def compute_edge_weight(
     surface = tags["surface"]
     factor = multipliers.get(surface, 1.2) if surface else 1.1
 
-    return float(base_weight) * factor
+    return float(base_weight) * factor * oneway_cost_multiplier(
+        data = data,
+        is_reverse = is_reverse,
+        oneway_penalty = oneway_penalty
+    )
