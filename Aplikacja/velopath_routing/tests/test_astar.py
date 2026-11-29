@@ -121,3 +121,20 @@ def test_astar_surface_cost_preference() -> None:
 
     assert path == ["Node1", "Node3"]
     assert cost == pytest.approx(315.00)
+
+def test_astar_with_reverse_fallback_and_compare_with_normal():
+    graph = nx.MultiDiGraph()
+    graph.add_node("node1", x = 30.0, y = 30.0)
+    graph.add_node("node2", x = 30.001, y = 30.0)
+    graph.add_node("node3", x = 30.001, y = 30.001)
+
+    graph.add_edge("node1", "node2", length = 100.0, surface = "dirt", oneway = "yes")
+    graph.add_edge("node2", "node3", length = 100.0, surface = "dirt", oneway = True)
+
+    path, cost = astar.astar_with_reverse_fallback(graph, "node3", "node1", weight = "osm_tags")
+
+    assert path == ["node3", "node2", "node1"]
+    assert cost == pytest.approx(3200.00)
+
+    with pytest.raises(astar.PathNotFoundError):
+        path, cost = astar.astar(graph, "node3", "node1", weight = "osm_tags")

@@ -102,13 +102,13 @@ def mountain_bike_edge_weight(
 
     return bike_weight * multiplier
 
-def _is_oneway(value: Any) -> bool:
+def is_oneway(value: Any) -> bool:
     if isinstance(value, bool):
         return value
     if isinstance(value, (int, float)):
         return value != 0
     if isinstance(value, list):
-        return any(_is_oneway(item) for item in value)
+        return any(is_oneway(item) for item in value)
     if isinstance(value, str):
         return value.strip().lower() in {"true", "yes", "1", "oneway", "reversible"}
     return False
@@ -119,7 +119,7 @@ def oneway_cost_multiplier(
     is_reverse: bool = False,
     oneway_penalty: float = float("inf")
 ) -> float:
-    if is_reverse and _is_oneway(data.get("oneway", False)):
+    if is_reverse and is_oneway(data.get("oneway", False)):
         return float(oneway_penalty)
     return 1.0
 

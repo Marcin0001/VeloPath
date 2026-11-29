@@ -186,8 +186,8 @@ def test_city_and_mountain_bike_positive_grade_influence_and_cap() -> None:
         [False, 0, "  yEs   ", False, False]
     ]
 )
-def test_is_oneway_true_formatting(oneway_value: Any) -> None:
-    assert osm_tags._is_oneway(oneway_value) is True
+def testis_oneway_true_formatting(oneway_value: Any) -> None:
+    assert osm_tags.is_oneway(oneway_value) is True
 
 @pytest.mark.parametrize(
     "oneway_value",
@@ -205,8 +205,8 @@ def test_is_oneway_true_formatting(oneway_value: Any) -> None:
         None
     ]
 )
-def test_is_oneway_false_formatting(oneway_value: Any) -> None:
-    assert osm_tags._is_oneway(oneway_value) is False
+def testis_oneway_false_formatting(oneway_value: Any) -> None:
+    assert osm_tags.is_oneway(oneway_value) is False
 
 def test_oneway_cost_multiplier_direction_and_penalty() -> None:
     oneway_edge = {"oneway": [False, "yes"]}
