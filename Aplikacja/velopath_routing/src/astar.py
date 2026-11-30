@@ -99,38 +99,23 @@ def _add_reversed_oneway_edges(graph: Any) -> Any:
             extended_graph.add_edge(v, u, **reversed_attributes)
     return extended_graph
 
-def astar_with_reverse_fallback(
+def _add_all_reversed_edges(graph: Any) -> Any:
+    extended_graph = graph.copy()
+    for u, v, data in list(graph.edges(data = True)):
+        if not extended_graph.has_edge(v, u):
+            reversed_attributes = dict(data)
+            reversed_attributes["oneway"] = True
+            reversed_attributes["is_reverse"] = True
+            extended_graph.add_edge(v, u, **reversed_attributes)
+    return extended_graph
+
+def _astar_single_leg(
     graph: Any,
     source_node_id: Hashable,
     target_node_id: Hashable,
     weight: str = "length",
     oneway_penalty: float = float("inf"),
-    fallback_oneway_penalty: float = 10.0
-) -> tuple[list[Hashable], float]:
-    try:
-        return astar(
-            graph = graph,
-            source_node_id = source_node_id,
-            target_node_id = target_node_id,
-            weight = weight,
-            oneway_penalty = oneway_penalty
-        )
-    except PathNotFoundError:
-        extended_graph = _add_reversed_oneway_edges(graph)
-        return astar(
-            graph = extended_graph,
-            source_node_id = source_node_id,
-            target_node_id = target_node_id,
-            weight = weight,
-            oneway_penalty = fallback_oneway_penalty
-        )
-
-def astar(
-    graph: Any,
-    source_node_id: Hashable,
-    target_node_id: Hashable,
-    weight: str = "length",
-    oneway_penalty: float = float("inf")
+    forbidden_turns: set[tuple[Hashable, Hashable, Hashable]] | None = None
 ) -> tuple[list[Hashable], float]:
     if source_node_id not in graph or target_node_id not in graph:
         raise PathNotFoundError("Source or target node doesn't exist in the graph.")
@@ -138,30 +123,40 @@ def astar(
     if source_node_id == target_node_id:
         return [source_node_id], 0.0
 
+    forbidden = forbidden_turns or set()
+    start_state: tuple[Hashable | None, Hashable] = (None, source_node_id)
+
     counter = 0
-    open_heap: list[tuple[float, int, Hashable]] = [(0.0, counter, source_node_id)]
-    previous_node_id: dict[Hashable, Hashable] = {}
-    node_score: dict[Hashable, float] = {source_node_id: 0.0}
-    closed_node_ids: set[Hashable] = set()
+    open_heap: list[tuple[float, int, tuple[Hashable | None, Hashable]]] = [(0.0, counter, start_state)]
+    previous_state: dict[tuple[Hashable | None, Hashable], tuple[Hashable | None, Hashable]] = {}
+    node_score: dict[tuple[Hashable | None, Hashable], float] = {start_state: 0.0}
+    closed_states: set[tuple[Hashable | None, Hashable]] = set()
 
     while open_heap:
-        _, _, current_node_id = heapq.heappop(open_heap)
+        _, _, current_state = heapq.heappop(open_heap)
 
-        if current_node_id in closed_node_ids:
+        if current_state in closed_states:
             continue
 
-        if current_node_id == target_node_id:
-            path = [current_node_id]
-            while current_node_id in previous_node_id:
-                current_node_id = previous_node_id[current_node_id]
-                path.append(current_node_id)
-            path.reverse()
-            return path, node_score[target_node_id]
+        previous_node_id, current_node_id = current_state
 
-        closed_node_ids.add(current_node_id)
+        if current_node_id == target_node_id:
+            path = []
+            state_cursor: tuple[Hashable | None, Hashable] | None = current_state
+            while state_cursor is not None:
+                path.append(state_cursor[1])
+                state_cursor = previous_state.get(state_cursor)
+            path.reverse()
+            return path, node_score[current_state]
+
+        closed_states.add(current_state)
 
         for neighbor_node_id in graph.successors(current_node_id):
-            if neighbor_node_id in closed_node_ids:
+            if previous_node_id is not None and (previous_node_id, current_node_id, neighbor_node_id) in forbidden:
+                continue
+
+            next_state: tuple[Hashable | None, Hashable] = (current_node_id, neighbor_node_id)
+            if next_state in closed_states:
                 continue
 
             step_cost = _min_edge_weight(
@@ -174,11 +169,94 @@ def astar(
             if step_cost is None or step_cost < 0:
                 continue
 
-            new_score = node_score[current_node_id] + step_cost
-            if new_score < node_score.get(neighbor_node_id, float("inf")):
-                previous_node_id[neighbor_node_id] = current_node_id
-                node_score[neighbor_node_id] = new_score
+            new_score = node_score[current_state] + step_cost
+            if new_score < node_score.get(next_state, float("inf")):
+                previous_state[next_state] = current_state
+                node_score[next_state] = new_score
                 counter += 1
-                heapq.heappush(open_heap, (new_score + _heuristic(graph, neighbor_node_id, target_node_id), counter, neighbor_node_id))
+                heapq.heappush(
+                    open_heap,
+                    (new_score + _heuristic(graph, neighbor_node_id, target_node_id), counter, next_state)
+                )
 
     raise PathNotFoundError(f"Path from {source_node_id} to {target_node_id} not found.")
+
+def astar_with_reverse_fallback(
+    graph: Any,
+    source_node_id: Hashable,
+    target_node_id: Hashable,
+    weight: str = "length",
+    oneway_penalty: float = float("inf"),
+    fallback_oneway_penalty: float = 10.0,
+    waypoints: list[Hashable] | None = None,
+    forbidden_turns: set[tuple[Hashable, Hashable, Hashable]] | None = None
+) -> tuple[list[Hashable], float]:
+    graph_forbidden_turns = getattr(graph, "graph", {}).get("forbidden_turns", set())
+    forbidden_turns = set(forbidden_turns or ()) | set(graph_forbidden_turns or ())
+    
+    try:
+        return astar(
+            graph = graph,
+            source_node_id = source_node_id,
+            target_node_id = target_node_id,
+            weight = weight,
+            oneway_penalty = oneway_penalty,
+            waypoints = waypoints,
+            forbidden_turns = forbidden_turns
+        )
+    except PathNotFoundError:
+        try:
+            oneway_extended_graph = _add_reversed_oneway_edges(graph)
+            return astar(
+                graph = oneway_extended_graph,
+                source_node_id = source_node_id,
+                target_node_id = target_node_id,
+                weight = weight,
+                oneway_penalty = fallback_oneway_penalty,
+                waypoints = waypoints,
+                forbidden_turns = forbidden_turns
+            )
+        except PathNotFoundError:
+            fully_extended_graph = _add_all_reversed_edges(graph)
+            return astar(
+                graph = fully_extended_graph,
+                source_node_id = source_node_id,
+                target_node_id = target_node_id,
+                weight = weight,
+                oneway_penalty = fallback_oneway_penalty,
+                waypoints = waypoints,
+                forbidden_turns = forbidden_turns
+            )
+
+def astar(
+    graph: Any,
+    source_node_id: Hashable,
+    target_node_id: Hashable,
+    weight: str = "length",
+    oneway_penalty: float = float("inf"),
+    waypoints: list[Hashable] | None = None,
+    forbidden_turns: set[tuple[Hashable, Hashable, Hashable]] | None = None
+) -> tuple[list[Hashable], float]:
+    graph_forbidden_turns = getattr(graph, "graph", {}).get("forbidden_turns", set())
+    forbidden_turns = set(forbidden_turns or ()) | set(graph_forbidden_turns or ())
+    
+    stops = [source_node_id, *(waypoints or []), target_node_id]
+    full_path: list[Hashable] = []
+    total_weight = 0.0
+    
+    for idx in range(len(stops) - 1):
+        leg_path, leg_weight = _astar_single_leg(
+            graph = graph,
+            source_node_id = stops[idx],
+            target_node_id = stops[idx + 1],
+            weight = weight,
+            oneway_penalty = oneway_penalty,
+            forbidden_turns = forbidden_turns
+        )
+        if idx > 0 and leg_path:
+            full_path.extend(leg_path[1:])
+        else:
+            full_path.extend(leg_path)
+        total_weight += leg_weight
+
+    return full_path, total_weight

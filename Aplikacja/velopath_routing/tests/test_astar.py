@@ -1,8 +1,41 @@
 import pytest
 import math
 import networkx as nx
+from typing import Hashable
 
 from src import astar
+
+def _build_example_graph() -> nx.MultiDiGraph:
+    graph = nx.MultiDiGraph()
+    nodes: dict[Hashable, tuple[float, float]] = {
+        "node1": (12.034, 56.078),
+        "node2": (12.035, 56.078),
+        "node3": (12.036, 56.079),
+        "node4": (12.035, 56.079),
+        "node5": (12.036, 56.078),
+        "node6": (12.036, 56.077)
+    }
+
+    for node_id, (lat, lon) in nodes.items():
+        graph.add_node(node_id, y = lat, x = lon)
+
+    idx = 0
+    edges: list[tuple[Hashable, Hashable, float]] = [
+        ("node1", "node2", 300.0),
+        ("node2", "node3", 300.0),
+        ("node3", "node4", 300.0),
+        ("node2", "node5", 300.0),
+        ("node4", "node5", 300.0),
+        ("node5", "node6", 300.0)
+    ]
+    for u, v, length in edges:
+        graph.add_edge(
+            u,
+            v,
+            key = f"edge{idx}",
+            length = length
+        )
+    return graph
 
 def test_haversine_distance_value():
     distance_m = astar.haversine_distance_m(0.0, 0.0, 0.0, 1.0)
@@ -138,3 +171,147 @@ def test_astar_with_reverse_fallback_and_compare_with_normal():
 
     with pytest.raises(astar.PathNotFoundError):
         path, cost = astar.astar(graph, "node3", "node1", weight = "osm_tags")
+
+def test_astar_forbidden_turn_detour() -> None:
+    graph = _build_example_graph()
+
+    path, weight = astar.astar(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node5",
+        weight = "length"
+    )
+    
+    assert path == ["node1", "node2", "node5"]
+    assert weight == pytest.approx(600)
+
+    path, weight = astar.astar(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node5",
+        weight = "length",
+        forbidden_turns = {("node1", "node2", "node5")}
+    )
+
+    assert path == ["node1", "node2", "node3", "node4", "node5"]
+    assert weight == pytest.approx(1200)
+
+def test_astar_forbidden_turn_blockade_with_mixed_forbidden_turns() -> None:
+    graph = _build_example_graph()
+    graph.graph["forbidden_turns"] = {
+        ("node1", "node2", "node5"),
+    }
+
+    with pytest.raises(astar.PathNotFoundError):
+        path, weight = astar.astar(
+            graph = graph,
+            source_node_id = "node1",
+            target_node_id = "node5",
+            weight = "length",
+            forbidden_turns = [("node2", "node3", "node4")]
+        )
+
+    path, weight = astar.astar(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node3",
+        weight = "length",
+        forbidden_turns = [("node2", "node3", "node4")]
+    )
+    assert path == ["node1", "node2", "node3"]
+    assert weight == pytest.approx(600)
+
+def test_astar_forbidden_turn_depend_on_entry() -> None:
+    graph = _build_example_graph()
+    graph.graph["forbidden_turns"] = {
+        ("node2", "node5", "node6"),
+    }
+
+    path, weight = astar.astar(
+        graph = graph,
+        source_node_id = "node2",
+        target_node_id = "node6",
+        weight = "length"
+    )
+    assert path == ["node2", "node3", "node4", "node5", "node6"]
+    assert weight == pytest.approx(1200)
+
+def test_waypoints_visited_in_order() -> None:
+    graph = _build_example_graph()
+    graph.add_edge("node4", "node2", key = "new_edge1", length = 800.0)
+    graph.add_edge("node4", "node3", key = "new_edge2", length = 200.0)
+    graph.add_edge("node3", "node2", key = "new_edge3", length = 200.0)
+
+    path, weight = astar.astar(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node6",
+        weight = "length",
+        waypoints = ["node4", "node2"]
+    )
+
+    assert path == ["node1", "node2", "node3", "node4", "node3", "node2", "node5", "node6"]
+    assert weight == pytest.approx(1900)
+
+def test_waypoints_with_unreachable_points() -> None:
+    graph = _build_example_graph()
+    with pytest.raises(astar.PathNotFoundError):
+        path, weight = astar.astar(
+            graph = graph,
+            source_node_id = "node1",
+            target_node_id = "node6",
+            weight = "length",
+            waypoints = ["node4", "node2"]
+        )
+
+    path, weight = astar.astar_with_reverse_fallback(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node6",
+        weight = "length",
+        waypoints = ["node4", "node2"]
+    )
+
+    assert path == ["node1", "node2", "node3", "node4", "node5", "node2", "node5", "node6"]
+    assert weight == pytest.approx(2100)
+
+def test_waypoints_with_same_source_and_target_node() -> None:
+    graph = _build_example_graph()
+    graph.add_edge("node4", "node2", key = "new_edge1", length = 800.0)
+    graph.add_edge("node4", "node3", key = "new_edge2", length = 200.0)
+    graph.add_edge("node3", "node2", key = "new_edge3", length = 200.0)
+    graph.add_edge("node2", "node1", key = "new_edge4", length = 500.0)
+
+    path, weight = astar.astar_with_reverse_fallback(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node1",
+        weight = "length"
+    )
+
+    assert path == ["node1"]
+    assert weight == 0
+
+    path, weight = astar.astar_with_reverse_fallback(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node1",
+        weight = "length",
+        waypoints = ["node4"]
+    )
+
+    assert path == ["node1", "node2", "node3", "node4", "node3", "node2", "node1"]
+    assert weight == pytest.approx(1800)
+
+def test_waypoints_isolated_point() -> None:
+    graph = _build_example_graph()
+    graph.add_node("node7", x = 12.036, y = 56.074)
+
+    with pytest.raises(astar.PathNotFoundError):
+        path, weight = astar.astar_with_reverse_fallback(
+            graph = graph,
+            source_node_id = "node1",
+            target_node_id = "node3",
+            weight = "length",
+            waypoints = ["node7"]
+        )

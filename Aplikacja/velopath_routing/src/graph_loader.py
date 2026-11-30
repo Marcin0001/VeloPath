@@ -1,7 +1,7 @@
 import math
 import osmnx as ox
 import time
-from typing import Hashable
+from typing import Any, Hashable
 import networkx as nx
 
 from src.graph_part_cache import GraphPartCache
@@ -26,6 +26,90 @@ BIKE_USEFUL_TAGS = [
 
 class GraphLoadError(RuntimeError):
     """Data loading or OSMnx graph building error"""
+
+def _match_edges_by_osmid(
+    graph: Any,
+    osmid: Any
+) -> list[tuple[Hashable, Hashable]]:
+    if osmid is None:
+        return []
+    target_ids = set(osmid) if isinstance(osmid, (list, tuple, set)) else {osmid}
+    matched_edges: list[tuple[Hashable, Hashable]] = []
+    for u, v, data in graph.edges(data = True):
+        edge_osmid = data.get("osmid")
+        edge_ids = set(edge_osmid) if isinstance(edge_osmid, (list, tuple, set)) else {edge_osmid}
+        if edge_ids & target_ids:
+            matched_edges.append((u, v))
+    return matched_edges
+
+def _fetch_osm_restrictions(
+    bbox: tuple[float, float, float, float]
+) -> list[dict[str, Any]]:
+    try:
+        restrictions_data = ox.features_from_bbox(bbox, tags = {"type": "restriction"})
+    except Exception:
+        return []
+
+    restrictions: list[dict[str, Any]] = []
+    for _, restriction_row in restrictions_data.iterrows():
+        members = restriction_row.get("members")
+        if not isinstance(members, list):
+            continue
+
+        from_ids: list[Any] = []
+        via_ids: list[Any] = []
+        to_ids: list[Any] = []
+
+        for member in members:
+            if not isinstance(member, dict):
+                continue
+            role = member.get("role")
+            ref = member.get("ref")
+            if role == "from" and ref is not None:
+                from_ids.append(ref)
+            elif role == "via" and ref is not None:
+                via_ids.append(ref)
+            elif role == "to" and ref is not None:
+                to_ids.append(ref)
+
+        restriction_type = restriction_row.get("restriction")
+        if not isinstance(restriction_type, str) or not restriction_type:
+            continue
+
+        restrictions.append({
+            "restriction": restriction_type,
+            "from_osmid": from_ids,
+            "via_osmid": via_ids,
+            "to_osmid": to_ids
+        })
+
+    return restrictions
+
+def extract_turn_restrictions(
+    graph: Any,
+    restrictions: list[dict[str, Any]]
+) -> set[tuple[Hashable, Hashable, Hashable]]:
+    forbidden: set[tuple[Hashable, Hashable, Hashable]] = set()
+
+    for restriction in restrictions:
+        restriction_type = restriction.get("restriction", "")
+        from_edges = _match_edges_by_osmid(graph = graph, osmid = restriction.get("from_osmid"))
+        to_edges = _match_edges_by_osmid(graph = graph, osmid = restriction.get("to_osmid"))
+        via_nodes = restriction.get("via_osmid") or []
+
+        for u, via in from_edges:
+            if via_nodes and via not in via_nodes:
+                continue
+            allowed_targets = {v for source, v in to_edges if source == via}
+            if restriction_type.startswith("only_"):
+                for v in graph.successors(via):
+                    if v not in allowed_targets:
+                        forbidden.add((u, via, v))
+            else:
+                for v in allowed_targets:
+                    forbidden.add((u, via, v))
+
+    return forbidden
 
 def clean_osm_graph(
     graph: nx.MultiDiGraph,
@@ -69,7 +153,7 @@ def clean_osm_graph(
     return cleaned_graph
 
 def configure_bike_tags(
-        useful_tags: list[str] | None = None
+    useful_tags: list[str] | None = None
 ) -> list[str]:
     tags_to_add = useful_tags if useful_tags is not None else BIKE_USEFUL_TAGS
     current_tags = list(ox.settings.useful_tags_way)
@@ -131,7 +215,7 @@ def _fetch_graph_with_retry(
 
     for attempt in range(max_retries + 1):
         try:
-            graph = ox.graph_from_bbox (
+            graph = ox.graph_from_bbox(
                 bbox,
                 network_type = network_type,
                 custom_filter = custom_filter,
@@ -192,10 +276,14 @@ def fetch_bike_graph(
         )
     )
 
+    restrictions = _fetch_osm_restrictions(bbox = bbox)
+    graph.graph["forbidden_turns"] = extract_turn_restrictions(graph = graph, restrictions = restrictions)
+
     if clean_graph:
         return clean_osm_graph(
             graph = graph,
             protected_nodes = protected_nodes,
             start_node = start_node
         )
+    
     return graph

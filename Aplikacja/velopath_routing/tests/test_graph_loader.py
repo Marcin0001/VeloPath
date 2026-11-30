@@ -2,13 +2,23 @@ import pytest
 import osmnx as ox
 import networkx as nx
 from pathlib import Path
+from typing import Any
 
 from src import graph_loader, graph_part_cache
+
+@pytest.fixture(autouse=True)
+def _mock_osm_restrictions(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        graph_loader,
+        "_fetch_osm_restrictions",
+        lambda bbox: []
+    )
 
 class _DummyGraph:
     def __init__(self, nodes, edges):
         self.nodes = nodes
         self.edges = edges
+        self.graph: dict[str, Any] = {}
 
     def copy(self):
         return self
