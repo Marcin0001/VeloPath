@@ -15,3 +15,6 @@
 
 # --- Pickle ---
 *.pkl
+
+# --- Cache files ---
+cache/*
