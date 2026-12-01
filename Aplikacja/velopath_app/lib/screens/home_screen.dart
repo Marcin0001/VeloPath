@@ -6,6 +6,8 @@ import '../widgets/location_permission_card.dart';
 import '../theme/app_theme.dart';
 import 'dart:async';
 import '../widgets/user_location_marker.dart';
+import '../widgets/bike_profile_selector.dart';
+
 class HomeScreen extends StatefulWidget{
     const HomeScreen({super.key});
 
@@ -15,7 +17,7 @@ class HomeScreen extends StatefulWidget{
 
 class _HomeScreenState extends State<HomeScreen> {
   final MapController _mapController = MapController();
-
+  BikeProfile _selectedProfile = BikeProfile.city;
   static const LatLng _initialCenter = LatLng(50.3497, 18.2261);
   static const String _mapTilerApiKey = String.fromEnvironment('MAPTILER_API_KEY');
   LatLng? _currentPosition;
@@ -114,20 +116,21 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body:Stack(
-        children:[
+      body: Stack(
+        children: [
           FlutterMap(
             mapController: _mapController,
             options: const MapOptions(
               initialCenter: _initialCenter,
               initialZoom: 13.0,
             ),
-          children:[
+            children: [
               TileLayer(
-                  urlTemplate: 'https://api.maptiler.com/maps/basic-v2/256/{z}/{x}/{y}.png?key=$_mapTilerApiKey',
-                  userAgentPackageName: 'com.velopath.app',
+                urlTemplate:
+                    'https://api.maptiler.com/maps/basic-v2/256/{z}/{x}/{y}.png?key=$_mapTilerApiKey',
+                userAgentPackageName: 'com.velopath.app',
               ),
-              if(_currentPosition != null)
+              if (_currentPosition != null)
                 MarkerLayer(
                   markers: [
                     Marker(
@@ -138,80 +141,120 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ],
                 ),
-              RichAttributionWidget(
-                alignment: AttributionAlignment.bottomLeft,
-                attributions:[
-                  TextSourceAttribution('MapTiler', onTap: () {}),
-                  TextSourceAttribution('OpenStreetMap contributors', onTap: () {}),
-                ],
+              Padding(
+                padding: const EdgeInsets.only(bottom: 236),
+                child: RichAttributionWidget(
+                  alignment: AttributionAlignment.bottomLeft,
+                  attributions: [
+                    TextSourceAttribution('MapTiler', onTap: () {}),
+                    TextSourceAttribution('OpenStreetMap contributors',
+                        onTap: () {}),
+                  ],
+                ),
               ),
             ],
           ),
-          
           SafeArea(
-            child:Padding(
+            child: Padding(
               padding: const EdgeInsets.all(16),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.95),
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.1),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.95),
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.1),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width:8,
-                      height:8,
-                      decoration: BoxDecoration(
-                        color: _currentPosition!= null ? AppTheme.trailEmerald : Colors.red,
-                        shape: BoxShape.circle,
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: _currentPosition != null
+                                ? AppTheme.trailEmerald
+                                : Colors.red,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          _currentPosition != null
+                              ? 'Lokalizacja GPS aktywna'
+                              : 'Szukanie lokalizacji GPS...',
+                          style: const TextStyle(
+                            color: AppTheme.deepNavy,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Text(
-                      _currentPosition != null
-                          ? 'Lokalizacja GPS aktywna'
-                          : 'Szukanie lokalizacji GPS...',
-                      style: const TextStyle(
-                        color: AppTheme.deepNavy,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                )
-              )
-            )
-          ),
+                  ),
 
-          Positioned(
-            bottom: 32,
-            right: 16,
-            child: Material(
-             color: Colors.white,
-             borderRadius: BorderRadius.circular(16),
-             elevation:4,
-             shadowColor: Colors.black.withValues(alpha: 0.18),
-             child: InkWell(
-              onTap: _recenterOnUser,
-              borderRadius: BorderRadius.circular(16),
-              child: const SizedBox(
-                width: 48,
-                height: 48,
-                child: Icon(Icons.my_location_rounded, color: AppTheme.deepNavy, size: 24),
-              )
-             )
+                  const Spacer(),
+
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Material(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                      elevation: 4,
+                      shadowColor: Colors.black.withValues(alpha: 0.18),
+                      child: InkWell(
+                        onTap: _recenterOnUser,
+                        borderRadius: BorderRadius.circular(16),
+                        child: const SizedBox(
+                          width: 48,
+                          height: 48,
+                          child: Icon(
+                            Icons.my_location_rounded,
+                            color: AppTheme.deepNavy,
+                            size: 24,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.12),
+                          blurRadius: 16,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: BikeProfileSelector(
+                      selectedProfile: _selectedProfile,
+                      onChanged: (profile) {
+                        setState(() {
+                          _selectedProfile = profile;
+                        });
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-
           if (!_hasLocationPermission)
             LocationPermissionCard(
               isPermanentlyDenied: _isPermanentlyDenied,
@@ -221,8 +264,30 @@ class _HomeScreenState extends State<HomeScreen> {
               },
             ),
         ],
-      ) 
-      );
-    
+      ),
+    );
+  
+  }
+
+  Widget _buildRecenterButton() {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      elevation: 4,
+      shadowColor: Colors.black.withValues(alpha: 0.18),
+      child: InkWell(
+        onTap: _recenterOnUser,
+        borderRadius: BorderRadius.circular(16),
+        child: const SizedBox(
+          width: 48,
+          height: 48,
+          child: Icon(
+            Icons.my_location_rounded,
+            color: AppTheme.deepNavy,
+            size: 24,
+          ),
+        ),
+      ),
+    );
   }
 }
