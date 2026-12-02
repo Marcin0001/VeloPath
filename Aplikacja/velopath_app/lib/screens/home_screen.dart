@@ -8,6 +8,7 @@ import 'dart:async';
 import '../widgets/user_location_marker.dart';
 import '../widgets/bike_profile_selector.dart';
 import '../widgets/distance_slider.dart';
+import '../widgets/route_action_section.dart';
 
 class HomeScreen extends StatefulWidget{
     const HomeScreen({super.key});
@@ -28,6 +29,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isPermanentlyDenied = false;
   StreamSubscription<Position>? _positionStream;
   double _targetDistanceKm = 15.0;
+  bool _isGeneratingRoute = false;
+  String? _routeError;
   @override
   void initState() {
     super.initState();
@@ -114,6 +117,38 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
   
+  Future<void> _generateRoute() async{
+    if (_currentPosition == null){
+      setState(() {
+        _routeError = 'Brak sygnału GPS. Poczekaj na ustalenie pozycji lub włącz lokalizację.';
+      });
+      return;
+    }
+    setState((){
+      _isGeneratingRoute = true;
+      _routeError = null;
+    });
+
+    try {
+    
+      await Future.delayed(const Duration(seconds: 2));
+
+      if (!mounted) return;
+    
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _routeError =
+          'Nie udało się wyznaczyć trasy. Sprawdź połączenie z internetem lub zmień parametry pętli.';
+    });
+  } finally {
+    if (mounted) {
+      setState(() {
+        _isGeneratingRoute = false;
+      });
+    }
+  }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -144,7 +179,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               Padding(
-                padding: const EdgeInsets.only(bottom: 335),
+                padding: const EdgeInsets.only(bottom: 395),
                 child: RichAttributionWidget(
                   alignment: AttributionAlignment.bottomLeft,
                   attributions: [
@@ -267,6 +302,17 @@ class _HomeScreenState extends State<HomeScreen> {
                           onChanged: (profile){
                             setState(() {
                               _selectedProfile = profile;
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 14),
+                        RouteActionSection(
+                          isLoading: _isGeneratingRoute,
+                          errorMessage: _routeError,
+                          onGeneratePressed: _generateRoute,
+                          onDismissError: (){
+                            setState(() {
+                              _routeError = null;
                             });
                           },
                         ),
