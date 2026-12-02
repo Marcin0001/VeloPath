@@ -9,6 +9,7 @@ import '../widgets/user_location_marker.dart';
 import '../widgets/bike_profile_selector.dart';
 import '../widgets/distance_slider.dart';
 import '../widgets/route_action_section.dart';
+import '../widgets/start_point_selector.dart';
 
 class HomeScreen extends StatefulWidget{
     const HomeScreen({super.key});
@@ -31,6 +32,11 @@ class _HomeScreenState extends State<HomeScreen> {
   double _targetDistanceKm = 15.0;
   bool _isGeneratingRoute = false;
   String? _routeError;
+  bool _useGpsAsStart = true;
+  LatLng? _customStartPoint;
+  String _startPointLabel = 'Bieżąca lokalizacja GPS';
+
+  LatLng? get _effectiveStartPoint => _useGpsAsStart ? _currentPosition : _customStartPoint;
   @override
   void initState() {
     super.initState();
@@ -111,19 +117,22 @@ class _HomeScreenState extends State<HomeScreen> {
     
   void _recenterOnUser(){
     if(_currentPosition != null){
-      _mapController.move(_currentPosition!, 15.5);
+      _mapController.move(_currentPosition!, 15.0, offset: const Offset(0, -130));
     } else{
       _requestLocationPermission();
     }
   }
   
   Future<void> _generateRoute() async{
-    if (_currentPosition == null){
+    final startPoint = _effectiveStartPoint;
+
+    if (startPoint == null){
       setState(() {
-        _routeError = 'Brak sygnału GPS. Poczekaj na ustalenie pozycji lub włącz lokalizację.';
+        _routeError = 'Wybierz punkt startu na mapie, wpisz adres lub poczekaj na sygnał GPS';
       });
       return;
     }
+
     setState((){
       _isGeneratingRoute = true;
       _routeError = null;
@@ -150,6 +159,32 @@ class _HomeScreenState extends State<HomeScreen> {
   }
   }
 
+  void _setCustomStartPoint(LatLng point, {String? label, bool moveCamera = false}){
+    setState(() {
+      _useGpsAsStart = false;
+      _customStartPoint = point;
+      _startPointLabel = label ?? 'Wybrany punkt (${point.latitude.toStringAsFixed(4)}, ${point.longitude.toStringAsFixed(4)})';
+      _routeError = null;
+    });
+    if(moveCamera){
+      _mapController.move(point, 15.0, offset: const Offset(0, -130));
+    }
+  }
+
+  void _resetStartToGps(){
+    setState(() {
+      _useGpsAsStart = true;
+      _customStartPoint = null;
+      _startPointLabel = 'Bieżaca lokalizacja GPS';
+      _routeError = null;
+    });
+    if(_currentPosition != null){
+      _mapController.move(_currentPosition!,15.0, offset: const Offset (0, -130));
+    } else {
+      _requestLocationPermission();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -157,9 +192,13 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           FlutterMap(
             mapController: _mapController,
-            options: const MapOptions(
+            options: MapOptions(
               initialCenter: _initialCenter,
               initialZoom: 13.0,
+              onTap: (tapPosition, latLng){
+                if(_isGeneratingRoute) return;
+                _setCustomStartPoint(latLng);
+              }
             ),
             children: [
               TileLayer(
@@ -170,11 +209,24 @@ class _HomeScreenState extends State<HomeScreen> {
               if (_currentPosition != null)
                 MarkerLayer(
                   markers: [
-                    Marker(
+                    if(_currentPosition != null)
+                      Marker(
                       point: _currentPosition!,
                       width: 64,
                       height: 64,
                       child: UserLocationMarker(heading: _currentHeading),
+                    ), 
+                    if(!_useGpsAsStart && _customStartPoint != null)
+                    Marker(
+                      point: _customStartPoint!,
+                      width: 44,
+                      height: 44,
+                      alignment: Alignment.topCenter,
+                      child: const Icon(
+                        Icons.location_pin,
+                        color: AppTheme.trailEmerald,
+                        size: 44,
+                      ),
                     ),
                   ],
                 ),
@@ -237,6 +289,18 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ],
                     ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  StartPointSelector(
+                    label: _startPointLabel,
+                    isUsingGps: _useGpsAsStart,
+                    hasGpsFix: _currentPosition != null,
+                    mapTilerApiKey: _mapTilerApiKey,
+                    onUseGpsPressed: _resetStartToGps,
+                    onLocationSelected: (point,placeName){
+                      _setCustomStartPoint(point, label: placeName, moveCamera: true);
+                    },
                   ),
 
                   const Spacer(),
