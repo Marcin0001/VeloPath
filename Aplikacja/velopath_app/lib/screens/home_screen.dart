@@ -7,6 +7,7 @@ import '../theme/app_theme.dart';
 import 'dart:async';
 import '../widgets/user_location_marker.dart';
 import '../widgets/bike_profile_selector.dart';
+import '../widgets/distance_slider.dart';
 
 class HomeScreen extends StatefulWidget{
     const HomeScreen({super.key});
@@ -26,6 +27,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _hasLocationPermission = false;
   bool _isPermanentlyDenied = false;
   StreamSubscription<Position>? _positionStream;
+  double _targetDistanceKm = 15.0;
   @override
   void initState() {
     super.initState();
@@ -142,7 +144,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               Padding(
-                padding: const EdgeInsets.only(bottom: 236),
+                padding: const EdgeInsets.only(bottom: 335),
                 child: RichAttributionWidget(
                   alignment: AttributionAlignment.bottomLeft,
                   attributions: [
@@ -242,14 +244,34 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ],
                     ),
-                    child: BikeProfileSelector(
-                      selectedProfile: _selectedProfile,
-                      onChanged: (profile) {
-                        setState(() {
-                          _selectedProfile = profile;
-                        });
-                      },
-                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children:[
+                        DistanceSlider(
+                          distanceKm: _targetDistanceKm,
+                          onChanged: (value){
+                            setState(() {
+                              _targetDistanceKm = value;
+                            });
+                          },
+                        ),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 10),
+                          child: Divider(
+                            color: Color(0xFFE2E8F0),
+                            height: 1,
+                          ),
+                        ),
+                        BikeProfileSelector(
+                          selectedProfile: _selectedProfile,
+                          onChanged: (profile){
+                            setState(() {
+                              _selectedProfile = profile;
+                            });
+                          },
+                        ),
+                      ],
+                    )
                   ),
                 ],
               ),
