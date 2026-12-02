@@ -1,7 +1,9 @@
 import pytest
+import networkx as nx
+import osmnx as ox
+from pathlib import Path
 
-from src import loop
-from src.astar import PathNotFoundError
+from src import loop, graph_loader, gps_snapping, astar
 from typing import Hashable, Any
 
 class _NodesView(dict):
@@ -56,7 +58,7 @@ def test_generate_loop_waypoints_success(monkeypatch: pytest.MonkeyPatch, sample
     ) -> tuple[list[Hashable], float]:
         cost = graph._edges.get((source_node_id, target_node_id))
         if cost is None:
-            raise PathNotFoundError(f"Path from {source_node_id} to {target_node_id} not found.")
+            raise astar.PathNotFoundError(f"Path from {source_node_id} to {target_node_id} not found.")
         return [source_node_id, target_node_id], cost
 
     monkeypatch.setattr(
@@ -255,3 +257,79 @@ def test_generate_loop_waypoints_with_extreme_coordinates(monkeypatch: pytest.Mo
     )
 
     assert len(waypoints) == 3
+
+def test_generate_loop_waypoints_no_way_back(monkeypatch: pytest.MonkeyPatch, sample_graph: FakeGraph) -> None:
+    del sample_graph._edges[("node4","node1")]
+    
+    monkeypatch.setattr(
+        loop,
+        "haversine_distance_m",
+        lambda y1, x1, y2, x2: 300.0
+    )
+
+    def fake_astar(
+        graph: Any,
+        source_node_id: Hashable,
+        target_node_id: Hashable,
+        weight: str = "length"
+    ) -> tuple[list[Hashable], float]:
+        cost = graph._edges.get((source_node_id, target_node_id))
+        if cost is None:
+            raise astar.PathNotFoundError(f"Path from {source_node_id} to {target_node_id} not found.")
+        return [source_node_id, target_node_id], cost
+
+    monkeypatch.setattr(
+        loop,
+        "astar",
+        fake_astar
+    )
+
+    with pytest.raises(loop.LoopNotFoundError):
+        waypoints = loop.generate_loop_waypoints(
+            graph = sample_graph,
+            start_node_id = "node1",
+            target_distance_m = 1200.0,
+            n_waypoints = 1,
+            min_ratio = 0.1,
+            max_ratio = 0.5,
+            max_nodes_per_sector = 2
+        )
+
+@pytest.mark.parametrize(
+        ("graph_sample_name", "target_distance_m", "n_waypoints"),
+        [
+            ("graph_sample_0_5_km.graphml", 1000, 5),
+            ("graph_sample_2_0_km.graphml", 1300, 2)
+        ]
+)
+@pytest.mark.integration
+def test_generate_loop_waypoints_real_examples(graph_sample_name: str, target_distance_m: float, n_waypoints: int) -> None:
+    graph = ox.load_graphml(Path(__file__).resolve().parent / "graph_samples" / graph_sample_name)
+    graph = graph_loader.clean_osm_graph(graph)
+
+    source_node_id = gps_snapping.snap_gps_to_nearest_node(
+        graph = graph,
+        lat = 50.294964,
+        lon = 18.953571
+    )
+
+    waypoints = loop.generate_loop_waypoints(
+        graph = graph,
+        start_node_id = source_node_id,
+        target_distance_m = target_distance_m,
+        n_waypoints = n_waypoints
+    )
+
+    assert len(waypoints) == n_waypoints
+
+    path, weight = astar.astar(
+        graph = graph,
+        source_node_id = source_node_id,
+        target_node_id = source_node_id,
+        waypoints = waypoints
+    )
+
+    for waypoint in waypoints:
+        assert waypoint in path
+
+    assert path[0] == path[-1] == source_node_id

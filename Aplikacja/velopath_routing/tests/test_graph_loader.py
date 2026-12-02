@@ -3,8 +3,11 @@ import osmnx as ox
 import networkx as nx
 from pathlib import Path
 from typing import Any
+import pandas as pd
 
 from src import graph_loader, graph_part_cache
+
+_ORIGINAL_FETCH_OSM_RESTRICTIONS = graph_loader._fetch_osm_restrictions
 
 @pytest.fixture(autouse=True)
 def _mock_osm_restrictions(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -448,3 +451,102 @@ def test_fetch_bike_graph_skip_clean(monkeypatch) -> None:
 
     assert "node4" in result
     assert set(result) == {"node1","node2","node3","node4"}
+
+def test_fetch_bike_graph_pipeline_with_set_graph(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    graph = nx.MultiDiGraph()
+
+    graph.add_node("node1", x = 11.111, y = 11.111)
+    graph.add_node("node2", x = 11.112, y = 11.111)
+    graph.add_node("node3", x = 11.113, y = 11.111)
+    graph.add_node("node4", x = 11.114, y = 11.111)
+
+    graph.add_edge("node1", "node2", key = "edge1", osmid = 1, length = 300.0)
+    graph.add_edge("node2", "node3", key = "edge2", osmid = 2, length = 300.0)
+    graph.add_edge("node3", "node1", key = "edge3", osmid = 3, length = 300.0)
+    graph.add_edge("node2", "node4", key = "edge4", osmid = 4, length = 300.0)
+
+    call_count = {
+        "graph_from_bbox": 0,
+        "features_from_bbox": 0
+    }
+
+    fake_features = pd.DataFrame([
+        {
+            "restriction": "no_left_turn",
+            "members": [
+                {"role": "from", "ref": 1},
+                {"role": "via", "ref": "node2"},
+                {"role": "to", "ref": 4}
+            ]
+        }
+    ])
+
+    def fake_graph_from_bbox(*args, **kwargs):
+        call_count["graph_from_bbox"] += 1
+        return graph
+
+    def fake_features_from_bbox(*args, **kwargs):
+        call_count["features_from_bbox"] += 1
+        return fake_features
+
+    monkeypatch.setattr(
+        graph_loader.ox,
+        "graph_from_bbox",
+        fake_graph_from_bbox
+    )
+
+    monkeypatch.setattr(
+        graph_loader.ox,
+        "features_from_bbox",
+        fake_features_from_bbox
+    )
+
+    monkeypatch.setattr(
+        graph_loader,
+        "GraphPartCache",
+        lambda: graph_part_cache.GraphPartCache(cache_dir = tmp_path)
+    )
+
+    monkeypatch.setattr(
+        graph_loader,
+        "_fetch_osm_restrictions",
+        _ORIGINAL_FETCH_OSM_RESTRICTIONS
+    )
+
+    graph = graph_loader.fetch_bike_graph(
+        lat = 11.111,
+        lon = 11.111,
+        target_distance_km = 1.0,
+        clean_graph = True,
+        start_node = 1
+    )
+
+    assert call_count["graph_from_bbox"] == 1
+    assert call_count["features_from_bbox"] == 1
+    assert "node4" not in graph.nodes
+    assert ("node1", "node2", "node4") in graph.graph["forbidden_turns"]
+
+@pytest.mark.parametrize(
+        "graph_sample_name",
+        [
+            "graph_sample_0_5_km.graphml",
+            "graph_sample_0_5_km.graphml"
+        ]
+)
+@pytest.mark.integration
+def test_clean_osm_graph_real_examples(graph_sample_name: str) -> None:
+    graph = ox.load_graphml(Path(__file__).resolve().parent / "graph_samples" / graph_sample_name)
+
+    one_degree_node_count = 0
+    for _, deg in graph.degree():
+        if deg == 1:
+            one_degree_node_count += 1
+    assert one_degree_node_count != 0
+
+    clean_graph = graph_loader.clean_osm_graph(graph)
+
+    one_degree_node_count = 0
+    for _, deg in clean_graph.degree():
+        if deg == 1:
+            one_degree_node_count += 1
+    assert one_degree_node_count == 0

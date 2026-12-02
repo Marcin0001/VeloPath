@@ -2,8 +2,10 @@ import pytest
 import math
 import networkx as nx
 from typing import Hashable
+import osmnx as ox
+from pathlib import Path
 
-from src import astar
+from src import astar, gps_snapping, graph_loader
 
 def _build_example_graph() -> nx.MultiDiGraph:
     graph = nx.MultiDiGraph()
@@ -315,3 +317,31 @@ def test_waypoints_isolated_point() -> None:
             weight = "length",
             waypoints = ["node7"]
         )
+
+@pytest.mark.integration
+def test_astar_real_example() -> None:
+    graph = ox.load_graphml(Path(__file__).resolve().parent / "graph_samples" / "graph_sample_2_0_km.graphml")
+    graph = graph_loader.clean_osm_graph(graph)
+
+    source_node_id = gps_snapping.snap_gps_to_nearest_node(
+        graph = graph,
+        lat = 50.294964,
+        lon = 18.953571
+    )
+
+    target_node_id = gps_snapping.snap_gps_to_nearest_node(
+        graph = graph,
+        lat = 50.299481,
+        lon = 18.955018
+    )
+
+    path, weight = astar.astar_with_reverse_fallback(
+        graph = graph,
+        source_node_id = source_node_id,
+        target_node_id = target_node_id,
+    )
+
+    assert len(path) > 0
+    assert path[0] == source_node_id
+    assert path[-1] == target_node_id
+    assert weight == pytest.approx(600, 1e-1)
