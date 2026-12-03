@@ -102,7 +102,7 @@ def test_empty_sector(monkeypatch: pytest.MonkeyPatch, sample_graph: FakeGraph) 
     monkeypatch.setattr(
         loop,
         "haversine_distance_m",
-        lambda y1, x1, y2, x2: 3000.0
+        lambda y1, x1, y2, x2: 30000.0
     )
 
     with pytest.raises(loop.LoopNotFoundError):
@@ -333,3 +333,45 @@ def test_generate_loop_waypoints_real_examples(graph_sample_name: str, target_di
         assert waypoint in path
 
     assert path[0] == path[-1] == source_node_id
+
+def test_generate_loop_waypoints_scaling_radius_on_empty_sector(monkeypatch: pytest.MonkeyPatch, sample_graph: FakeGraph) -> None:
+    monkeypatch.setattr(
+        loop,
+        "haversine_distance_m",
+        lambda x1, y1, x2, y2: 2000.0
+    )
+
+    monkeypatch.setattr(
+        loop,
+        "astar",
+        lambda graph, source_node_id, target_node_id, weight="length": ([source_node_id, target_node_id], 300.0)
+    )
+
+    waypoints = loop.generate_loop_waypoints(
+        graph = sample_graph,
+        start_node_id = "node1",
+        target_distance_m = 500.0,
+        n_waypoints = 3,
+        min_ratio = 0.1,
+        max_ratio = 0.5,
+        max_nodes_per_sector = 2
+    )
+
+    assert len(waypoints) == 3
+    assert len(set(waypoints)) == 3
+    assert "node1" not in waypoints
+
+def test_generate_loop_waypoints_error_after_exceeding_max_scale(monkeypatch: pytest.MonkeyPatch, sample_graph: FakeGraph) -> None:
+    monkeypatch.setattr(
+        loop,
+        "haversine_distance_m",
+        lambda x1, y1, x2, y2: 1000000.0
+    )
+
+    with pytest.raises(loop.LoopNotFoundError):
+        loop.generate_loop_waypoints(
+            graph = sample_graph,
+            start_node_id = "node1",
+            target_distance_m = 500.0,
+            n_waypoints = 3
+        )

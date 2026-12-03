@@ -67,79 +67,85 @@ def generate_loop_waypoints(
     if target_distance_m <= 0:
         raise ValueError("Target distance is incorrect")
 
-    min_r_m = target_distance_m * min_ratio
-    max_r_m = target_distance_m * max_ratio
     expected_part_len_m = target_distance_m / (n_waypoints + 1)
-
-    sectors: list[list[tuple[float, Hashable]]] = [[] for _ in range(n_waypoints)]
-    sectors_angle_width = 360.0 / n_waypoints
-
-    for node_id, node in graph.nodes(data = True):
-        if node_id == start_node_id or "x" not in node or "y" not in node:
-            continue
-
-        x = float(node["x"])
-        y = float(node["y"])
-
-        if (
-            x < -180.0
-            or x > 180.0
-            or y < -90.0
-            or y > 90.0
-            or not math.isfinite(x)
-            or not math.isfinite(y)
-            or math.isnan(x)
-            or math.isnan(y)
-        ):
-            continue
-
-        approx_dist_m = haversine_distance_m(start_y, start_x, y, x)
-        if not (min_r_m <= approx_dist_m and approx_dist_m <= max_r_m):
-            continue
-
-        angle_deg = _direction_angle_deg(start_x, start_y, x, y)
-        sector_idx = min(int(angle_deg // sectors_angle_width), n_waypoints - 1)
-        score_m = abs(approx_dist_m - expected_part_len_m)
-
-        sectors[sector_idx].append((score_m, node_id))
-
-    cut_sectors: list[list[Hashable]] = []
-    for sector in sectors:
-        sector.sort(key = lambda item: item[0])
-        chosen_node_ids = [node_id for _, node_id in sector[:max_nodes_per_sector]]
-        if not chosen_node_ids:
-            raise LoopNotFoundError("There is not enough candidates across directions to build a loop.")
-        cut_sectors.append(chosen_node_ids)
 
     best_waypoints: list[Hashable] = []
     best_score_m: float = float("inf")
+    sectors_angle_width = 360.0 / n_waypoints
+    scale_factors = (1.0, 1.5, 2.0, 3.0, 4.0, 8.0)
 
-    combos: list[list[Hashable]] = [[]]
-    for sector in cut_sectors:
-        combos = [prev + [candidate] for prev in combos for candidate in sector]
+    for scale_factor in scale_factors:
+        current_min_r_m = target_distance_m * min_ratio / scale_factor
+        current_max_r_m = target_distance_m * max_ratio * scale_factor
+        sectors: list[list[tuple[float, Hashable]]] = [[] for _ in range(n_waypoints)]
 
-    for waypoints in combos:
-        if(len(set(waypoints)) != len(waypoints)):
+        for node_id, node in graph.nodes(data = True):
+            if node_id == start_node_id or "x" not in node or "y" not in node:
+                continue
+
+            x = float(node["x"])
+            y = float(node["y"])
+
+            if (
+                x < -180.0
+                or x > 180.0
+                or y < -90.0
+                or y > 90.0
+                or not math.isfinite(x)
+                or not math.isfinite(y)
+                or math.isnan(x)
+                or math.isnan(y)
+            ):
+                continue
+
+            approx_dist_m = haversine_distance_m(start_y, start_x, y, x)
+            if not (current_min_r_m <= approx_dist_m and approx_dist_m <= current_max_r_m):
+                continue
+
+            angle_deg = _direction_angle_deg(start_x, start_y, x, y)
+            sector_idx = min(int(angle_deg // sectors_angle_width), n_waypoints - 1)
+            score_m = abs(approx_dist_m - expected_part_len_m)
+
+            sectors[sector_idx].append((score_m, node_id))
+
+        cut_sectors: list[list[Hashable]] = []
+        has_empty_sector = False
+        for sector in sectors:
+            sector.sort(key = lambda item: item[0])
+            chosen_node_ids = [node_id for _, node_id in sector[:max_nodes_per_sector]]
+            if not chosen_node_ids:
+                has_empty_sector = True
+            cut_sectors.append(chosen_node_ids)
+
+        if has_empty_sector:
             continue
 
-        try:
-            total_cost_m, full_path = _chain_cost(
-                graph,
-                [start_node_id, *waypoints, start_node_id],
-                weight = weight
-            )
-        except PathNotFoundError:
-            continue
+        combos: list[list[Hashable]] = [[]]
+        for sector in cut_sectors:
+            combos = [prev + [candidate] for prev in combos for candidate in sector]
 
-        repeated_nodes = len(full_path) - len(set(full_path)) - 1
-        penalty_m = max(0, repeated_nodes) * (0.1 * target_distance_m)
-        diff_m = abs(total_cost_m - target_distance_m) + penalty_m
+        for waypoints in combos:
+            if(len(set(waypoints)) != len(waypoints)):
+                continue
 
-        if diff_m < best_score_m:
-            best_score_m = diff_m
-            best_waypoints = waypoints
+            try:
+                total_cost_m, full_path = _chain_cost(
+                    graph,
+                    [start_node_id, *waypoints, start_node_id],
+                    weight = weight
+                )
+            except PathNotFoundError:
+                continue
 
-    if not best_waypoints:
-        raise LoopNotFoundError(f"Loop from {start_node_id} containing {n_waypoints} waypoints not found.")
+            repeated_nodes = len(full_path) - len(set(full_path)) - 1
+            penalty_m = max(0, repeated_nodes) * (0.1 * target_distance_m)
+            diff_m = abs(total_cost_m - target_distance_m) + penalty_m
 
-    return best_waypoints
+            if diff_m < best_score_m:
+                best_score_m = diff_m
+                best_waypoints = waypoints
+
+        if best_waypoints:
+            return best_waypoints
+
+    raise LoopNotFoundError(f"Loop from {start_node_id} containing {n_waypoints} waypoints not found.")
