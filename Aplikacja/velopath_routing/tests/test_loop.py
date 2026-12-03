@@ -375,3 +375,34 @@ def test_generate_loop_waypoints_error_after_exceeding_max_scale(monkeypatch: py
             target_distance_m = 500.0,
             n_waypoints = 3
         )
+
+@pytest.mark.parametrize(
+    ("n_waypoints", "min_ratio", "max_ratio", "max_nodes_per_sector"),
+    [
+        (0, 0.1, 0.5, 1),
+        (6, 0.2, 0.2, 2),
+        (10, 0.3, 0.9, 3),
+        (1, 0.5, 0.4, 4),
+        (2, 0, 0.5, 0),
+        (3, 0, 0, 6),
+        (-21, 0.2, 0.3, 7),
+        (5, 0.8, 0.9, -5)
+    ]
+)
+def test_generate_loop_waypoints_incorrect_parameters(
+    sample_graph: FakeGraph,
+    n_waypoints: int,
+    min_ratio: float,
+    max_ratio: float,
+    max_nodes_per_sector: int
+) -> None:
+    with pytest.raises(ValueError):
+        loop.generate_loop_waypoints(
+            graph = sample_graph,
+            start_node_id = "node1",
+            target_distance_m = 500.0,
+            n_waypoints = n_waypoints,
+            min_ratio = min_ratio,
+            max_ratio = max_ratio,
+            max_nodes_per_sector = max_nodes_per_sector
+        )

@@ -66,6 +66,10 @@ def generate_loop_waypoints(
 
     if target_distance_m <= 0:
         raise ValueError("Target distance is incorrect")
+    if min_ratio <= 0 or max_ratio <= 0 or min_ratio > max_ratio:
+        raise ValueError("Radius ratios are incorrect")
+    if max_nodes_per_sector <= 0:
+        raise ValueError("Max nodes per sector must be a positive number")
 
     expected_part_len_m = target_distance_m / (n_waypoints + 1)
 
