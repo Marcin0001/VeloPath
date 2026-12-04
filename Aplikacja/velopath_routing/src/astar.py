@@ -1,6 +1,6 @@
 import heapq
 import math
-from typing import Any, Hashable
+from typing import Any, Hashable, Callable
 from src.osm_tags import compute_edge_weight, city_bike_edge_weight, mountain_bike_edge_weight, is_oneway
 
 class PathNotFoundError(ValueError):
@@ -16,6 +16,101 @@ def haversine_distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> 
     a = math.sin(phi_delta / 2.0) ** 2 + math.cos(phi1) * math.cos(phi2) * (math.sin(lambda_delta / 2.0) ** 2)
 
     return 2.0 * earth_radius_m * math.asin(math.sqrt(max(min(a, 1.0), 0.0)))
+
+def _bearing_angle_deg(
+    lat1: float,
+    lon1: float,
+    lat2: float,
+    lon2: float
+) -> float:
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    phi_delta_lon = math.radians(lon2 - lon1)
+    y = math.sin(phi_delta_lon) * math.cos(phi2)
+    x = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(phi_delta_lon)
+    return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
+
+def _angle_diff_deg(angle1: float, angle2: float):
+    diff = abs(angle1 - angle2) % 360
+    return 360.0 - diff if diff > 180.0 else diff
+
+def _remove_unnatural_turns(
+    graph: Any,
+    path: list[Hashable],
+    min_turn_angle_deg: float = 150.0,
+    max_part_len_m: float = 150.0,
+    distance_function: Callable[[float, float, float, float], float] | None = None,
+    reconnect_function: Callable[[Any, Hashable, Hashable], list[Hashable] | None] | None = None
+) -> list[Hashable]:
+    if len(path) < 3:
+        return list(path)
+
+    cleaned_path: list[Hashable] = [path[0]]
+    for node in path[1:]:
+        cleaned_path.append(node)
+
+        while len(cleaned_path) >= 3 and cleaned_path[-1] == cleaned_path[-3]:
+            cleaned_path.pop()
+            cleaned_path.pop()
+
+        while len(cleaned_path) >= 3:
+            u, v, w = cleaned_path[-3], cleaned_path[-2], cleaned_path[-1]
+            node_u, node_v, node_w = graph.nodes[u], graph.nodes[v], graph.nodes[w]
+
+            part1 = distance_function(node_u["y"], node_u["x"], node_v["y"], node_v["x"]) if distance_function else 0.0
+            part2 = distance_function(node_v["y"], node_v["x"], node_w["y"], node_w["x"]) if distance_function else 0.0
+            if distance_function and (part1 > max_part_len_m or part2 > max_part_len_m):
+                break
+
+            bearing_angle1_deg = _bearing_angle_deg(node_u["y"], node_u["x"], node_v["y"], node_v["x"])
+            bearing_angle2_deg = _bearing_angle_deg(node_v["y"], node_v["x"], node_w["y"], node_w["x"])
+            turn_angle = _angle_diff_deg(bearing_angle1_deg, bearing_angle2_deg)
+
+            if turn_angle < min_turn_angle_deg:
+                break
+
+            if graph.has_edge(u, w):
+                cleaned_path.pop(-2)
+            elif reconnect_function is not None:
+                bridge = reconnect_function(graph, u, w)
+                if bridge and len(bridge) >= 2 and bridge[-1] == w:
+                    cleaned_path[-3:] = bridge
+                else:
+                    break
+            else:
+                break
+    
+    return cleaned_path
+
+def simplify_collinear_nodes(
+    graph: Any,
+    path: list[Hashable],
+    max_deviation_deg: float = 8.0
+) -> list[Hashable]:
+    if len(path) < 3:
+        return list(path)
+
+    result_path: list[Hashable] = [path[0]]
+    for idx in range(1, len(path) - 1):
+        prev_id = result_path[-1]
+        curr_id = path[idx]
+        next_id = path[idx + 1]
+
+        if not graph.has_edge(prev_id, next_id):
+            result_path.append(curr_id)
+            continue
+
+        node_prev = graph.nodes[prev_id]
+        node_curr = graph.nodes[curr_id]
+        node_next = graph.nodes[next_id]
+
+        bearing_angle1_deg = _bearing_angle_deg(node_prev["y"], node_prev["x"], node_curr["y"], node_curr["x"])
+        bearing_angle2_deg = _bearing_angle_deg(node_curr["y"], node_curr["x"], node_next["y"], node_next["x"])
+
+        if _angle_diff_deg(bearing_angle1_deg, bearing_angle2_deg) > max_deviation_deg:
+            result_path.append(curr_id)
+
+    result_path.append(path[-1])
+    return result_path
 
 def _heuristic(graph: Any, u_node_id: Hashable, target_node_id: Hashable) -> float:
     u_node = graph.nodes[u_node_id]
@@ -56,6 +151,26 @@ def _single_edge_cost(
             )
         )
     return float(attributes.get(weight, 1.0))
+
+def _recompute_path_weight(
+    graph: Any,
+    path: list[Hashable],
+    weight: str = "length",
+    oneway_penalty: float = float("inf")
+) -> float:
+    total_weight = 0.0
+    for u_node_id, v_node_id in zip(path, path[1:]):
+        step_weight = _min_edge_weight(
+            graph = graph,
+            u_node_id = u_node_id,
+            v_node_id = v_node_id,
+            weight = weight,
+            oneway_penalty = oneway_penalty
+        )
+
+        if step_weight is not None and step_weight >= 0:
+            total_weight += step_weight
+    return total_weight
 
 def _min_edge_weight(
     graph: Any,
@@ -189,7 +304,8 @@ def astar_with_reverse_fallback(
     oneway_penalty: float = float("inf"),
     fallback_oneway_penalty: float = 10.0,
     waypoints: list[Hashable] | None = None,
-    forbidden_turns: set[tuple[Hashable, Hashable, Hashable]] | None = None
+    forbidden_turns: set[tuple[Hashable, Hashable, Hashable]] | None = None,
+    smooth_geometry: bool = False
 ) -> tuple[list[Hashable], float]:
     graph_forbidden_turns = getattr(graph, "graph", {}).get("forbidden_turns", set())
     forbidden_turns = set(forbidden_turns or ()) | set(graph_forbidden_turns or ())
@@ -202,7 +318,8 @@ def astar_with_reverse_fallback(
             weight = weight,
             oneway_penalty = oneway_penalty,
             waypoints = waypoints,
-            forbidden_turns = forbidden_turns
+            forbidden_turns = forbidden_turns,
+            smooth_geometry = smooth_geometry
         )
     except PathNotFoundError:
         try:
@@ -214,7 +331,8 @@ def astar_with_reverse_fallback(
                 weight = weight,
                 oneway_penalty = fallback_oneway_penalty,
                 waypoints = waypoints,
-                forbidden_turns = forbidden_turns
+                forbidden_turns = forbidden_turns,
+                smooth_geometry = smooth_geometry
             )
         except PathNotFoundError:
             fully_extended_graph = _add_all_reversed_edges(graph)
@@ -225,7 +343,8 @@ def astar_with_reverse_fallback(
                 weight = weight,
                 oneway_penalty = fallback_oneway_penalty,
                 waypoints = waypoints,
-                forbidden_turns = forbidden_turns
+                forbidden_turns = forbidden_turns,
+                smooth_geometry = smooth_geometry
             )
 
 def astar(
@@ -235,7 +354,8 @@ def astar(
     weight: str = "length",
     oneway_penalty: float = float("inf"),
     waypoints: list[Hashable] | None = None,
-    forbidden_turns: set[tuple[Hashable, Hashable, Hashable]] | None = None
+    forbidden_turns: set[tuple[Hashable, Hashable, Hashable]] | None = None,
+    smooth_geometry: bool = False
 ) -> tuple[list[Hashable], float]:
     graph_forbidden_turns = getattr(graph, "graph", {}).get("forbidden_turns", set())
     forbidden_turns = set(forbidden_turns or ()) | set(graph_forbidden_turns or ())
@@ -258,5 +378,25 @@ def astar(
         else:
             full_path.extend(leg_path)
         total_weight += leg_weight
+
+    if smooth_geometry and len(full_path) >= 3:
+        smoothed_part = _remove_unnatural_turns(
+            graph = graph,
+            path = full_path,
+            distance_function = haversine_distance_m
+        )
+        smoothed_part = simplify_collinear_nodes(
+            graph = graph,
+            path = smoothed_part
+        )
+
+        if smoothed_part != full_path:
+            full_path = smoothed_part
+            total_weight = _recompute_path_weight(
+                graph = graph,
+                path = full_path,
+                weight = weight,
+                oneway_penalty = oneway_penalty
+            )
 
     return full_path, total_weight

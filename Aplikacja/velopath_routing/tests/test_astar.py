@@ -15,7 +15,8 @@ def _build_example_graph() -> nx.MultiDiGraph:
         "node3": (12.036, 56.079),
         "node4": (12.035, 56.079),
         "node5": (12.036, 56.078),
-        "node6": (12.036, 56.077)
+        "node6": (12.036, 56.077),
+        "node7": (12.036, 56.076)
     }
 
     for node_id, (lat, lon) in nodes.items():
@@ -28,7 +29,8 @@ def _build_example_graph() -> nx.MultiDiGraph:
         ("node3", "node4", 300.0),
         ("node2", "node5", 300.0),
         ("node4", "node5", 300.0),
-        ("node5", "node6", 300.0)
+        ("node5", "node6", 300.0),
+        ("node6", "node7", 300.0)
     ]
     for u, v, length in edges:
         graph.add_edge(
@@ -307,7 +309,7 @@ def test_waypoints_with_same_source_and_target_node() -> None:
 
 def test_waypoints_isolated_point() -> None:
     graph = _build_example_graph()
-    graph.add_node("node7", x = 12.036, y = 56.074)
+    graph.add_node("new_node", x = 12.036, y = 56.074)
 
     with pytest.raises(astar.PathNotFoundError):
         path, weight = astar.astar_with_reverse_fallback(
@@ -315,7 +317,7 @@ def test_waypoints_isolated_point() -> None:
             source_node_id = "node1",
             target_node_id = "node3",
             weight = "length",
-            waypoints = ["node7"]
+            waypoints = ["new_node"]
         )
 
 @pytest.mark.integration
@@ -345,3 +347,55 @@ def test_astar_real_example() -> None:
     assert path[0] == source_node_id
     assert path[-1] == target_node_id
     assert weight == pytest.approx(600, 1e-1)
+
+def test_remove_unnatural_turns_drops() -> None:
+    graph = _build_example_graph()
+    graph.add_edge("node6", "node5")
+    path = ["node1", "node2", "node3", "node4", "node5", "node6", "node5"]
+
+    cleaned_path = astar._remove_unnatural_turns(
+        graph = graph,
+        path = path,
+        distance_function = astar.haversine_distance_m
+    )
+
+    assert cleaned_path == ["node1", "node2", "node3", "node4", "node5"]
+
+def test_simplify_collinear_nodes_removing_node() -> None:
+    graph = _build_example_graph()
+    graph.add_edge("node5", "node7")
+    path = ["node1", "node2", "node3", "node4", "node5", "node6", "node7"]
+
+    simplified_path = astar.simplify_collinear_nodes(
+        graph = graph,
+        path = path,
+        max_deviation_deg = 5.0
+    )
+
+    assert simplified_path == ["node1", "node2", "node3", "node4", "node5", "node7"]
+
+def test_astar_smooth_geometry_and_weight_recomputing() -> None:
+    graph = _build_example_graph()
+    graph.add_edge("node5", "node7", length = 600.0)
+
+    path, weight = astar.astar(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node7",
+        weight = "length",
+        waypoints = ["node6"],
+        smooth_geometry = False
+    )
+    smoothed_path, smoothed_weight = astar.astar(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node7",
+        weight = "length",
+        waypoints = ["node6"],
+        smooth_geometry = True
+    )
+
+    assert path == ["node1", "node2", "node5", "node6", "node7"]
+    assert weight == 1200.0
+    assert smoothed_path == ["node1", "node2", "node5", "node7"]
+    assert smoothed_weight == 1200.0
