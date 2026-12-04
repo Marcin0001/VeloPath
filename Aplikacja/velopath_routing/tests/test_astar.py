@@ -399,3 +399,103 @@ def test_astar_smooth_geometry_and_weight_recomputing() -> None:
     assert weight == 1200.0
     assert smoothed_path == ["node1", "node2", "node5", "node7"]
     assert smoothed_weight == 1200.0
+
+def test_astar_different_bike_profiles_select_different_routes() -> None:
+    graph = nx.MultiDiGraph()
+    graph.add_node("node1", x = 12.034, y = 56.78)
+    graph.add_node("node2", x = 12.035, y = 56.78)
+    graph.add_node("node3", x = 12.036, y = 56.78)
+
+    graph.add_edge(
+        "node1",
+        "node2",
+        key = "edge1",
+        length = 150.0,
+        highway = "cycleway",
+        surface = "asphalt",
+        grade = 0.0
+    )
+    graph.add_edge(
+        "node2",
+        "node3",
+        key = "edge2",
+        length = 150.0,
+        highway = "cycleway",
+        surface = "asphalt",
+        grade = 0.0
+    )
+    graph.add_edge(
+        "node1",
+        "node3",
+        key = "edge3",
+        length = 200.0,
+        highway = "cycleway",
+        surface = "dirt",
+        grade = 0.0
+    )
+
+    city_bike_path, city_bike_weight = astar.astar(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node3",
+        weight = "city_bike",
+    )
+    mountain_bike_path, mountain_bike_weight = astar.astar(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node3",
+        weight = "mountain_bike"
+    )
+
+    assert city_bike_path == ["node1", "node2", "node3"]
+    assert mountain_bike_path == ["node1", "node3"]
+    assert city_bike_weight > 0.0
+    assert mountain_bike_weight > 0.0
+
+def test_astar_edge_weight_modification() -> None:
+    graph = nx.MultiDiGraph()
+    graph.add_node("node1", x = 12.034, y = 56.78)
+    graph.add_node("node2", x = 12.035, y = 56.78)
+    graph.add_node("node3", x = 12.036, y = 56.78)
+
+    graph.add_edge(
+        "node1",
+        "node2",
+        key = "edge1",
+        length = 300.0,
+        custom_weight = 300.0
+    )
+    graph.add_edge(
+        "node2",
+        "node3",
+        key = "edge2",
+        length = 300.0,
+        custom_weight = 300.0
+        )
+    graph.add_edge(
+        "node1",
+        "node3",
+        key = "edge3",
+        length = 300.0,
+        custom_weight = 100.0
+    )
+
+    path, weight = astar.astar(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node3",
+        weight = "custom_weight"
+    )
+    assert path == ["node1", "node3"]
+    assert weight == pytest.approx(100.0)
+
+    graph["node1"]["node3"]["edge3"]["custom_weight"] = 700.0
+
+    path, weight = astar.astar(
+        graph = graph,
+        source_node_id = "node1",
+        target_node_id = "node3",
+        weight = "custom_weight"
+    )
+    assert path == ["node1", "node2", "node3"]
+    assert weight == pytest.approx(600.0)
