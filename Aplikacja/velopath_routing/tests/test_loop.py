@@ -406,3 +406,52 @@ def test_generate_loop_waypoints_incorrect_parameters(
             max_ratio = max_ratio,
             max_nodes_per_sector = max_nodes_per_sector
         )
+
+@pytest.mark.parametrize (
+    ("graph_sample_file", "target_distance_m", "n_waypoints", "max_error"),
+    [
+        ("graph_sample_0_5_km.graphml", 1000.0, 3, 0.25),
+        ("graph_sample_0_5_km.graphml", 400.0, 2, 0.25),
+        ("graph_sample_0_5_km.graphml", 1500.0, 5, 0.25),
+        ("graph_sample_0_5_km.graphml", 500.0, 1, 0.25),
+        ("graph_sample_0_5_km.graphml", 1000.0, 4, 0.25),
+        ("graph_sample_2_0_km.graphml", 1000.0, 5, 0.25),
+        ("graph_sample_2_0_km.graphml", 400.0, 2, 0.25),
+        ("graph_sample_2_0_km.graphml", 1500.0, 3, 0.25),
+        ("graph_sample_2_0_km.graphml", 500.0, 1, 0.25),
+        ("graph_sample_2_0_km.graphml", 1000.0, 3, 0.25),
+        ("graph_sample_2_0_km.graphml", 5000.0, 4, 0.25),
+        ("graph_sample_2_0_km.graphml", 6000.0, 5, 0.25),
+    ]
+)
+@pytest.mark.integration
+def test_generate_loop_waypoints_real_example_within_margins(
+    graph_sample_file: str,
+    target_distance_m: float,
+    n_waypoints: int,
+    max_error: float
+) -> None:
+    graph = ox.load_graphml(Path(__file__).resolve().parent / "graph_samples" / graph_sample_file)
+    graph = graph_loader.clean_osm_graph(graph)
+
+    source_node_id = gps_snapping.snap_gps_to_nearest_node(
+            graph = graph,
+            lat = 50.294964,
+            lon = 18.953571
+    )
+
+    waypoints = loop.generate_loop_waypoints(
+        graph = graph,
+        start_node_id = source_node_id,
+        target_distance_m = target_distance_m,
+        n_waypoints = n_waypoints
+    )
+
+    _, total_length_m = astar.astar(
+        graph = graph,
+        source_node_id = source_node_id,
+        target_node_id = source_node_id,
+        waypoints = waypoints
+    )
+
+    assert abs(total_length_m - target_distance_m) <= target_distance_m * max_error

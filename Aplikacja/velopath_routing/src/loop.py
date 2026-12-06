@@ -41,12 +41,18 @@ def generate_loop_waypoints(
     weight: str = "length",
     min_ratio: float = 0.1,
     max_ratio: float = 0.5,
-    max_nodes_per_sector: int = 5
+    max_nodes_per_sector: int = 5,
+    acceptable_error: float = 0.25,
+    road_factor: float = 1.4
 ) -> list[Hashable]:
     if start_node_id not in graph:
         raise LoopNotFoundError("Start node doesn't exist in given graph.")
     if n_waypoints not in (1, 2, 3, 4, 5):
         raise ValueError("Number of waypoints must be an integer in range 1-5")
+    if acceptable_error <= 0:
+        raise ValueError("Acceptable error must be higher than 0.")
+    if road_factor <= 0:
+        raise ValueError("Road factor must be higher than 0.")
 
     start_node = graph.nodes[start_node_id]
     start_x = float(start_node["x"])
@@ -71,16 +77,18 @@ def generate_loop_waypoints(
     if max_nodes_per_sector <= 0:
         raise ValueError("Max nodes per sector must be a positive number")
 
-    expected_part_len_m = target_distance_m / (n_waypoints + 1)
+    expected_part_len_m = (target_distance_m / (2.0 * n_waypoints)) / road_factor
+    acceptable_error_m = acceptable_error * target_distance_m
 
     best_waypoints: list[Hashable] = []
     best_score_m: float = float("inf")
+    best_distance_diff_m: float = float("inf")
     sectors_angle_width = 360.0 / n_waypoints
-    scale_factors = (1.0, 1.5, 2.0, 3.0, 4.0, 8.0)
+    scale_factors = (0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0, 8.0)
 
     for scale_factor in scale_factors:
-        current_min_r_m = target_distance_m * min_ratio / scale_factor
-        current_max_r_m = target_distance_m * max_ratio * scale_factor
+        current_min_r_m = target_distance_m * min_ratio / (scale_factor * road_factor)
+        current_max_r_m = target_distance_m * max_ratio * (scale_factor / road_factor)
         sectors: list[list[tuple[float, Hashable]]] = [[] for _ in range(n_waypoints)]
 
         for node_id, node in graph.nodes(data = True):
@@ -143,13 +151,18 @@ def generate_loop_waypoints(
 
             repeated_nodes = len(full_path) - len(set(full_path)) - 1
             penalty_m = max(0, repeated_nodes) * (0.1 * target_distance_m)
+            distance_diff_m = abs(total_cost_m - target_distance_m)
             diff_m = abs(total_cost_m - target_distance_m) + penalty_m
 
             if diff_m < best_score_m:
                 best_score_m = diff_m
+                best_distance_diff_m = distance_diff_m
                 best_waypoints = waypoints
 
-        if best_waypoints:
+        if best_waypoints and best_distance_diff_m <= acceptable_error_m:
             return best_waypoints
+
+    if best_waypoints:
+        return best_waypoints
 
     raise LoopNotFoundError(f"Loop from {start_node_id} containing {n_waypoints} waypoints not found.")
