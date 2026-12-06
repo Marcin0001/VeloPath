@@ -39,6 +39,7 @@ def _build_example_graph() -> nx.MultiDiGraph:
             key = f"edge{idx}",
             length = length
         )
+        idx += 1
     return graph
 
 def test_haversine_distance_value():
