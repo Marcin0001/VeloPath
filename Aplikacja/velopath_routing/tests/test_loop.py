@@ -338,7 +338,7 @@ def test_generate_loop_waypoints_scaling_radius_on_empty_sector(monkeypatch: pyt
     monkeypatch.setattr(
         loop,
         "haversine_distance_m",
-        lambda x1, y1, x2, y2: 2000.0
+        lambda x1, y1, x2, y2: 1000.0
     )
 
     monkeypatch.setattr(
@@ -455,3 +455,121 @@ def test_generate_loop_waypoints_real_example_within_margins(
     )
 
     assert abs(total_length_m - target_distance_m) <= target_distance_m * max_error
+
+def test_generate_loop_variants_invalid_max_variants(
+    sample_graph: FakeGraph
+) -> None:
+    with pytest.raises(ValueError):
+        loop.generate_loop_variants(
+            sample_graph,
+            start_node_id = "node1",
+            target_distance_m = 1000.0,
+            max_variants = 0
+        )
+
+def test_generate_loop_variants_invalid_road_factor(
+    sample_graph: FakeGraph
+) -> None:
+    with pytest.raises(ValueError):
+        loop.generate_loop_variants(
+            sample_graph,
+            start_node_id = "node1",
+            target_distance_m = 1000.0,
+            road_factor = 0
+        )
+
+def test_generate_loop_variants_returns_sorted_unique_variants(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_graph: FakeGraph
+) -> None:
+    monkeypatch.setattr(
+        loop,
+        "haversine_distance_m",
+        lambda lat1, lon1, lat2, lon2: 120.0
+    )
+    monkeypatch.setattr(
+        loop,
+        "astar",
+        lambda 
+            graph,
+            source_node_id,
+            target_node_id,
+            weight = "length": ([source_node_id, target_node_id], 300.0)
+    )
+
+    variants = loop.generate_loop_variants(
+        sample_graph,
+        start_node_id = "node1",
+        target_distance_m = 1000.0,
+        n_waypoints = 3,
+        max_nodes_per_sector = 2
+    )
+
+    assert len(variants) >= 1
+    assert all(isinstance(variant, loop.LoopVariant) for variant in variants)
+    assert [variant.score_m for variant in variants] == sorted(variant.score_m for variant in variants)
+
+    waypoints_tuples = [tuple(variant.waypoints) for variant in variants]
+    assert len(waypoints_tuples) == len(set(waypoints_tuples))
+
+    single_variant_waypoints = loop.generate_loop_waypoints(
+        graph = sample_graph,
+        start_node_id = "node1",
+        target_distance_m = 1000.0,
+        n_waypoints = 3,
+        max_nodes_per_sector = 2
+    )
+    assert single_variant_waypoints == variants[0].waypoints
+
+def test_generate_loop_variants_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+    sample_graph: FakeGraph
+) -> None:
+    monkeypatch.setattr(
+        loop,
+        "haversine_distance_m",
+        lambda lon1, lat1, lon2, lat2: 99999999999.0
+    )
+
+    with pytest.raises(loop.LoopNotFoundError):
+        loop.generate_loop_variants(
+            graph = sample_graph,
+            start_node_id = "node1",
+            target_distance_m = 1000.0,
+            n_waypoints = 3,
+        )
+
+@pytest.mark.parametrize(
+        "graph_sample_file",
+        [
+            "graph_sample_0_5_km.graphml",
+            "graph_sample_2_0_km.graphml"
+        ]
+)
+@pytest.mark.integration
+def test_generate_loop_variants_real_graph(graph_sample_file: str) -> None:
+    graph = ox.load_graphml(Path(__file__).resolve().parent / "graph_samples" / graph_sample_file)
+    graph = graph_loader.clean_osm_graph(graph)
+
+    source_node_id = gps_snapping.snap_gps_to_nearest_node(
+            graph = graph,
+            lat = 50.294964,
+            lon = 18.953571
+    )
+
+    variants = loop.generate_loop_variants(
+        graph = graph,
+        start_node_id = source_node_id,
+        target_distance_m = 800.0,
+        n_waypoints = 3,
+        max_variants = 3
+    )
+
+    assert 1 <= len(variants)
+    assert len(variants) <= 3
+    for variant in variants:
+        assert isinstance(variant, loop.LoopVariant)
+        assert len(variant.waypoints) == 3
+        assert variant.path[0] == source_node_id
+        assert variant.path[-1] == source_node_id
+        assert variant.total_distance_m > 0
