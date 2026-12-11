@@ -27,6 +27,26 @@ class FakeGraph:
     ) -> bool:
         return node_id in self.nodes
 
+    def successors(
+        self,
+        node_id: Hashable
+    ) -> list[Hashable]:
+        return [v for (u, v) in self._edges if u == node_id]
+
+    def get_edge_data(
+        self,
+        u: Hashable,
+        v: Hashable,
+        default: Any = None
+    ) -> dict[str, float] | Any:
+        length = self._edges.get((u, v))
+        if length is None:
+            return default
+        return {"length": length}
+
+APPROX_AVG_LON_DEG_M = 70868
+APPROX_AVG_LAT_DEG_M = 111197
+
 @pytest.fixture
 def sample_graph() -> FakeGraph:
     nodes = {
@@ -110,7 +130,8 @@ def test_empty_sector(monkeypatch: pytest.MonkeyPatch, sample_graph: FakeGraph) 
             graph = sample_graph,
             start_node_id = "node1",
             target_distance_m = 1200.0,
-            n_waypoints = 3
+            n_waypoints = 3,
+            enable_fallback = False
         )
 
 def test_penalty_choose_path_without_repeats(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -184,7 +205,7 @@ def test_penalty_choose_path_without_repeats(monkeypatch: pytest.MonkeyPatch) ->
 def test_generate_loop_waypoints_with_out_of_range_start_and_candidate_coordinates(monkeypatch: pytest.MonkeyPatch, wrong_x: float, wrong_y: float) -> None:
     nodes =  {
         "node1": {"x": wrong_x, "y": wrong_y},
-        "node2": {"x": 0, "y": 0}
+        "node2": {"x": 0.0, "y": 0.0}
     }
     
     graph = FakeGraph(
@@ -373,7 +394,8 @@ def test_generate_loop_waypoints_error_after_exceeding_max_scale(monkeypatch: py
             graph = sample_graph,
             start_node_id = "node1",
             target_distance_m = 500.0,
-            n_waypoints = 3
+            n_waypoints = 3,
+            enable_fallback = False
         )
 
 @pytest.mark.parametrize(
@@ -537,6 +559,7 @@ def test_generate_loop_variants_not_found(
             start_node_id = "node1",
             target_distance_m = 1000.0,
             n_waypoints = 3,
+            enable_fallback = False
         )
 
 @pytest.mark.parametrize(
@@ -573,3 +596,132 @@ def test_generate_loop_variants_real_graph(graph_sample_file: str) -> None:
         assert variant.path[0] == source_node_id
         assert variant.path[-1] == source_node_id
         assert variant.total_distance_m > 0
+
+def test_fallback_loop_variant_picks_nodes_near_expected_distance() -> None:
+    start_x = 12.34
+    start_y = 56.78
+    nodes = {
+        "node1": {"x": start_x, "y": start_y},
+        "node2": {"x": start_x + 3000.0 / APPROX_AVG_LON_DEG_M, "y": start_y},
+        "node3": {"x": start_x, "y": start_y + 4000.0 / APPROX_AVG_LAT_DEG_M},
+        "node4": {"x": start_x + 300.0 / APPROX_AVG_LON_DEG_M, "y": start_y},
+        "node5": {"x": start_x + 10000.0 / APPROX_AVG_LON_DEG_M, "y": start_y}
+    }
+    edges = {
+        ("node1", "node2"): 3000.0,
+        ("node2", "node3"): 3000.0,
+        ("node3", "node1"): 3000.0,
+        ("node1", "node4"): 300.0,
+        ("node4", "node5"): 10000.0,
+        ("node5", "node1"): 10000.0
+    }
+    graph = FakeGraph(
+        nodes = nodes,
+        edges = edges
+    )
+
+    variant = loop._fallback_loop_variant(
+        graph = graph,
+        start_node_id = "node1",
+        start_x = start_x,
+        start_y = start_y,
+        target_distance_m = 10000.0,
+        expected_part_len_m = 3000.0,
+        n_waypoints = 2,
+        weight = "length"
+    )
+
+    assert isinstance(variant, loop.LoopVariant)
+    assert variant.waypoints == ["node2", "node3"]
+    assert variant.path == ["node1", "node2", "node3", "node1"]
+    assert variant.total_distance_m == pytest.approx(9000.0)
+
+def test_generate_loop_waypoints_empty_sector_uses_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    start_x = 12.34
+    start_y = 56.78
+    nodes = {
+        "node1": {"x": start_x, "y": start_y},
+        "node2": {"x": start_x + 3000.0 / APPROX_AVG_LON_DEG_M, "y": start_y},
+        "node3": {"x": start_x, "y": start_y + 100.0 / APPROX_AVG_LAT_DEG_M},
+        "node4": {"x": start_x + 300.0 / APPROX_AVG_LON_DEG_M, "y": start_y},
+        "node5": {"x": start_x + 10000.0 / APPROX_AVG_LON_DEG_M, "y": start_y}
+    }
+    edges = {
+        ("node1", "node2"): 3000.0,
+        ("node2", "node3"): 3000.0,
+        ("node3", "node1"): 3000.0,
+        ("node1", "node4"): 300.0,
+        ("node4", "node5"): 10000.0,
+        ("node5", "node1"): 10000.0
+    }
+    graph = FakeGraph(
+        nodes = nodes,
+        edges = edges
+    )
+    
+    monkeypatch.setattr(
+        loop,
+        "haversine_distance_m",
+        lambda y1, x1, y2, x2: 1000.0
+    )
+    monkeypatch.setattr(
+        loop,
+        "astar",
+        lambda graph, source_node_id, target_node_id, weight = "length": ([source_node_id, target_node_id], 300.0)
+    )
+
+    with pytest.raises(loop.LoopNotFoundError):
+        waypoints = loop.generate_loop_waypoints(
+            graph = graph,
+            start_node_id = "node1",
+            target_distance_m = 500.0,
+            n_waypoints = 3,
+            min_ratio = 0.1,
+            max_ratio = 0.5,
+            max_nodes_per_sector = 2,
+            enable_fallback = False
+        )
+
+    waypoints = loop.generate_loop_waypoints(
+        graph = graph,
+        start_node_id = "node1",
+        target_distance_m = 500.0,
+        n_waypoints = 3,
+        min_ratio = 0.1,
+        max_ratio = 0.5,
+        max_nodes_per_sector = 2
+    )
+
+    assert len(waypoints) == 3
+    assert len(set(waypoints)) == 3
+    assert "node1" not in waypoints
+
+def test_fallback_loop_variant_missing_waypoints_error() -> None:
+    start_x = 12.34
+    start_y = 56.78
+    nodes = {
+        "node1": {"x": start_x, "y": start_y},
+        "node2": {"x": start_x + 3000.0 / APPROX_AVG_LON_DEG_M, "y": start_y}
+    }
+    edges = {
+        ("node1", "node2"): 3000.0,
+        ("node2", "node1"): 3000.0
+    }
+    graph = FakeGraph(
+        nodes = nodes,
+        edges = edges
+    )
+
+    with pytest.raises(loop.LoopNotFoundError):
+        loop._fallback_loop_variant(
+            graph = graph,
+            start_node_id = "node1",
+            start_x = start_x,
+            start_y = start_y,
+            target_distance_m = 6000.0,
+            expected_part_len_m = 3000.0,
+            n_waypoints = 3,
+            weight = "length"
+        )
