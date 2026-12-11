@@ -10,6 +10,9 @@ import '../widgets/bike_profile_selector.dart';
 import '../widgets/distance_slider.dart';
 import '../widgets/route_action_section.dart';
 import '../widgets/start_point_selector.dart';
+import '../models/generated_route.dart';
+import '../widgets/route_summary_sheet.dart';
+
 
 class HomeScreen extends StatefulWidget{
     const HomeScreen({super.key});
@@ -35,6 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _useGpsAsStart = true;
   LatLng? _customStartPoint;
   String _startPointLabel = 'Bieżąca lokalizacja GPS';
+  GeneratedRoute? _activeRoute;
 
   LatLng? get _effectiveStartPoint => _useGpsAsStart ? _currentPosition : _customStartPoint;
   @override
@@ -123,40 +127,57 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
   
-  Future<void> _generateRoute() async{
+  Future<void> _generateRoute() async {
     final startPoint = _effectiveStartPoint;
 
-    if (startPoint == null){
+    if (startPoint == null) {
       setState(() {
-        _routeError = 'Wybierz punkt startu na mapie, wpisz adres lub poczekaj na sygnał GPS';
+        _routeError =
+            'Wybierz punkt startu na mapie, wpisz adres lub poczekaj na sygnał GPS';
       });
       return;
     }
 
-    setState((){
+    setState(() {
       _isGeneratingRoute = true;
       _routeError = null;
     });
 
     try {
-    
-      await Future.delayed(const Duration(seconds: 2));
-
+      await Future.delayed(const Duration(seconds: 1));
       if (!mounted) return;
-    
+
+      final isCity = _selectedProfile == BikeProfile.city;
+      final avgSpeedKmh = isCity ? 18.0 : 15.0;
+      final minutes = ((_targetDistanceKm / avgSpeedKmh) * 60).round();
+
+      setState(() {
+        _activeRoute = GeneratedRoute(
+          points: const [],
+          distanceKm: _targetDistanceKm,
+          estimatedDuration: Duration(minutes: minutes),
+          elevationGainM: (_targetDistanceKm * (isCity ? 9 : 18)).round(),
+          elevationProfile: const [
+            182, 186, 195, 204, 198, 212, 226, 219, 208, 194, 189, 182
+          ],
+          bikePathPercent: isCity ? 62 : 24,
+          forestGravelPercent: isCity ? 18 : 61,
+          roadPercent: isCity ? 20 : 15,
+        );
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _routeError =
-          'Nie udało się wyznaczyć trasy. Sprawdź połączenie z internetem lub zmień parametry pętli.';
-    });
-  } finally {
-    if (mounted) {
-      setState(() {
-        _isGeneratingRoute = false;
+            'Nie udało się wyznaczyć trasy. Sprawdź połączenie z internetem lub zmień parametry pętli.';
       });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isGeneratingRoute = false;
+        });
+      }
     }
-  }
   }
 
   void _setCustomStartPoint(LatLng point, {String? label, bool moveCamera = false}){
@@ -327,66 +348,89 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                   ),
+                  if(_activeRoute == null) ...[
+                    const SizedBox(height: 12),
 
-                  const SizedBox(height: 12),
-
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(24),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.12),
-                          blurRadius: 16,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children:[
-                        DistanceSlider(
-                          distanceKm: _targetDistanceKm,
-                          onChanged: (value){
-                            setState(() {
-                              _targetDistanceKm = value;
-                            });
-                          },
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 10),
-                          child: Divider(
-                            color: Color(0xFFE2E8F0),
-                            height: 1,
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(24),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.12),
+                            blurRadius: 16,
+                            offset: const Offset(0, 4),
                           ),
-                        ),
-                        BikeProfileSelector(
-                          selectedProfile: _selectedProfile,
-                          onChanged: (profile){
-                            setState(() {
-                              _selectedProfile = profile;
-                            });
-                          },
-                        ),
-                        const SizedBox(height: 14),
-                        RouteActionSection(
-                          isLoading: _isGeneratingRoute,
-                          errorMessage: _routeError,
-                          onGeneratePressed: _generateRoute,
-                          onDismissError: (){
-                            setState(() {
-                              _routeError = null;
-                            });
-                          },
-                        ),
-                      ],
-                    )
+                        ],
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children:[
+                          DistanceSlider(
+                            distanceKm: _targetDistanceKm,
+                            onChanged: (value){
+                              setState(() {
+                                _targetDistanceKm = value;
+                              });
+                            },
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 10),
+                            child: Divider(
+                              color: Color(0xFFE2E8F0),
+                              height: 1,
+                            ),
+                          ),
+                          BikeProfileSelector(
+                            selectedProfile: _selectedProfile,
+                            onChanged: (profile){
+                              setState(() {
+                                _selectedProfile = profile;
+                              });
+                            },
+                          ),
+                          const SizedBox(height: 14),
+                          RouteActionSection(
+                            isLoading: _isGeneratingRoute,
+                            errorMessage: _routeError,
+                            onGeneratePressed: _generateRoute,
+                            onDismissError: (){
+                              setState(() {
+                                _routeError = null;
+                              });
+                            },
+                          ),
+                        ],
+                      )
+                    ),
+                  ] else SizedBox(
+                    height: MediaQuery.of(context).size.height * 0.34
                   ),
                 ],
               ),
             ),
           ),
+
+          if(_activeRoute!= null)
+          RouteSummarySheet(
+            route: _activeRoute!,
+            onClose: (){
+              setState(() {
+                _activeRoute = null;
+              });
+            },
+            onStartRide: () {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('Rozpoczęto nawigację.'),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            },
+          ),
+          
+
           if (!_hasLocationPermission)
             LocationPermissionCard(
               isPermanentlyDenied: _isPermanentlyDenied,
