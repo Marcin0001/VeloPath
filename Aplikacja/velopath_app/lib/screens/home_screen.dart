@@ -12,6 +12,8 @@ import '../widgets/route_action_section.dart';
 import '../widgets/start_point_selector.dart';
 import '../models/generated_route.dart';
 import '../widgets/route_summary_sheet.dart';
+import '../widgets/route_map_overlay.dart';
+import 'dart:math' as math;
 
 
 class HomeScreen extends StatefulWidget{
@@ -147,24 +149,63 @@ class _HomeScreenState extends State<HomeScreen> {
       await Future.delayed(const Duration(seconds: 1));
       if (!mounted) return;
 
+      final radiusDeg = (_targetDistanceKm / 6.28) / 111.0;
+      List<LatLng> arcPoints(int fromStep, int toStep) {
+        return List.generate(toStep - fromStep + 1, (idx) {
+          final angle = ((fromStep + idx) / 36) * 2 * math.pi;
+          return LatLng(
+            startPoint.latitude + radiusDeg * (1 - math.cos(angle)),
+            startPoint.longitude + (radiusDeg * 1.4) * math.sin(angle),
+          );
+        });
+      }
+
       final isCity = _selectedProfile == BikeProfile.city;
       final avgSpeedKmh = isCity ? 18.0 : 15.0;
       final minutes = ((_targetDistanceKm / avgSpeedKmh) * 60).round();
 
-      setState(() {
-        _activeRoute = GeneratedRoute(
-          points: const [],
-          distanceKm: _targetDistanceKm,
-          estimatedDuration: Duration(minutes: minutes),
-          elevationGainM: (_targetDistanceKm * (isCity ? 9 : 18)).round(),
-          elevationProfile: const [
-            182, 186, 195, 204, 198, 212, 226, 219, 208, 194, 189, 182
-          ],
-          bikePathPercent: isCity ? 62 : 24,
-          forestGravelPercent: isCity ? 18 : 61,
-          roadPercent: isCity ? 20 : 15,
-        );
+      final route = GeneratedRoute(
+        name: 'Wyznaczona pętla',
+        bounds: null,
+        segments: [
+          RouteSegment(
+            points: arcPoints(0, 14),
+            surfaceType: RoadSurfaceType.bikePath,
+          ),
+          RouteSegment(
+            points: arcPoints(14, 26),
+            surfaceType: RoadSurfaceType.forestGravel,
+          ),
+          RouteSegment(
+            points: arcPoints(26, 36),
+            surfaceType: RoadSurfaceType.generalRoad,
+          ),
+        ],
+        distanceKm: _targetDistanceKm,
+        estimatedDuration: Duration(minutes: minutes),
+        elevationGainM: (_targetDistanceKm * (isCity ? 9 : 18)).round(),
+        elevationProfile: const [
+          182, 186, 195, 204, 198, 212, 226, 219, 208, 194, 189, 182
+        ],
+        bikePathPercent: isCity ? 62 : 24,
+        forestGravelPercent: isCity ? 18 : 61,
+        roadPercent: isCity ? 20 : 15,
+      );
+
+     setState(() {
+        _activeRoute = route;
       });
+
+      
+      final bounds = route.effectiveBounds;
+      if (bounds != null) {
+        _mapController.fitCamera(
+          CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.fromLTRB(36, 175, 36, 310),
+          ),
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -227,6 +268,10 @@ class _HomeScreenState extends State<HomeScreen> {
                     'https://api.maptiler.com/maps/basic-v2/256/{z}/{x}/{y}.png?key=$_mapTilerApiKey',
                 userAgentPackageName: 'com.velopath.app',
               ),
+              if(_activeRoute!= null)...[
+                RouteMapLayers.buildPolyLines(_activeRoute!),
+                RouteMapLayers.buildMarkers(_activeRoute!),
+              ],
               if (_currentPosition != null)
                 MarkerLayer(
                   markers: [
@@ -323,6 +368,10 @@ class _HomeScreenState extends State<HomeScreen> {
                       _setCustomStartPoint(point, label: placeName, moveCamera: true);
                     },
                   ),
+                  if(_activeRoute!=null)...[
+                    const SizedBox(height:8),
+                    const RouteMapLegend(),
+                  ],
 
                   const Spacer(),
 

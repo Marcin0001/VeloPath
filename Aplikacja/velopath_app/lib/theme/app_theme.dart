@@ -11,6 +11,9 @@ class AppTheme {
   static const Color cardLight = Colors.white;
   static const Color textSecondary = Color(0xFF64748B);
 
+  static const Color forestRoad = Color(0xFF8B5E3C);
+  static const Color basicRoad = Color(0xFFF59E0B);
+
   static ThemeData get lightTheme {
     return ThemeData(
       useMaterial3: true,
