@@ -14,6 +14,8 @@ import '../models/generated_route.dart';
 import '../widgets/route_summary_sheet.dart';
 import '../widgets/route_map_overlay.dart';
 import 'dart:math' as math;
+import '../models/route_generation_error.dart';
+import '../widgets/route_error_card.dart';
 
 
 class HomeScreen extends StatefulWidget{
@@ -36,7 +38,7 @@ class _HomeScreenState extends State<HomeScreen> {
   StreamSubscription<Position>? _positionStream;
   double _targetDistanceKm = 15.0;
   bool _isGeneratingRoute = false;
-  String? _routeError;
+  RouteGenerationError? _routeError;
   bool _useGpsAsStart = true;
   LatLng? _customStartPoint;
   String _startPointLabel = 'Bieżąca lokalizacja GPS';
@@ -134,8 +136,13 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (startPoint == null) {
       setState(() {
-        _routeError =
-            'Wybierz punkt startu na mapie, wpisz adres lub poczekaj na sygnał GPS';
+        _routeError = const RouteGenerationError(
+          type: RouteErrorType.isolatedStartPoint,
+          title: 'Brak punktu startowego',
+          message:
+              'Wybierz punkt startu na mapie, wpisz adres lub poczekaj na sygnał GPS.',
+          tip: 'Stuknij w mapę przy drodze lub użyj wyszukiwarki u góry ekranu.',
+        );
       });
       return;
     }
@@ -146,6 +153,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     try {
+      
       await Future.delayed(const Duration(seconds: 1));
       if (!mounted) return;
 
@@ -206,11 +214,15 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         );
       }
+    } on RouteGenerationError catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _routeError = e;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _routeError =
-            'Nie udało się wyznaczyć trasy. Sprawdź połączenie z internetem lub zmień parametry pętli.';
+        _routeError = RouteGenerationError.network();
       });
     } finally {
       if (mounted) {
@@ -220,6 +232,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
   }
+  
 
   void _setCustomStartPoint(LatLng point, {String? label, bool moveCamera = false}){
     setState(() {
@@ -398,6 +411,32 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                   if(_activeRoute == null) ...[
+                    if (_routeError != null) ...[
+                      const SizedBox(height: 12),
+                      RouteErrorCard(
+                        error: _routeError!,
+                        onDismiss: () {
+                          setState(() {
+                            _routeError = null;
+                          });
+                        },
+                        onApplySuggestedDistance: (newDistanceKm) {
+                          setState(() {
+                            _targetDistanceKm = newDistanceKm;
+                            _routeError = null;
+                          });
+                          _generateRoute();
+                        },
+                        onSwitchProfile: () {
+                          setState(() {
+                            final nextIndex = (_selectedProfile.index + 1) % BikeProfile.values.length;
+                            _selectedProfile = BikeProfile.values[nextIndex];
+                            _routeError = null;
+                          });
+                          _generateRoute();
+                        },
+                      ),
+                    ],
                     const SizedBox(height: 12),
 
                     Container(
@@ -442,7 +481,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           const SizedBox(height: 14),
                           RouteActionSection(
                             isLoading: _isGeneratingRoute,
-                            errorMessage: _routeError,
+                            errorMessage: null,
                             onGeneratePressed: _generateRoute,
                             onDismissError: (){
                               setState(() {
