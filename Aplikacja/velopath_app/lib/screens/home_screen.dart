@@ -16,6 +16,8 @@ import '../widgets/route_map_overlay.dart';
 import 'dart:math' as math;
 import '../models/route_generation_error.dart';
 import '../widgets/route_error_card.dart';
+import '../models/avoided_point.dart';
+import '../widgets/avoided_map_overlay.dart';
 
 
 class HomeScreen extends StatefulWidget{
@@ -32,7 +34,6 @@ class _HomeScreenState extends State<HomeScreen> {
   static const String _mapTilerApiKey = String.fromEnvironment('MAPTILER_API_KEY');
   LatLng? _currentPosition;
   double _currentHeading = 0.0;
-  bool _isCheckingPermission = true;
   bool _hasLocationPermission = false;
   bool _isPermanentlyDenied = false;
   StreamSubscription<Position>? _positionStream;
@@ -43,6 +44,8 @@ class _HomeScreenState extends State<HomeScreen> {
   LatLng? _customStartPoint;
   String _startPointLabel = 'Bieżąca lokalizacja GPS';
   GeneratedRoute? _activeRoute;
+  bool _isAvoidEditMode = false;
+  final List<AvoidedPoint> _avoidedPoints = [];
 
   LatLng? get _effectiveStartPoint => _useGpsAsStart ? _currentPosition : _customStartPoint;
   @override
@@ -68,7 +71,6 @@ class _HomeScreenState extends State<HomeScreen> {
       setState(() {
         _hasLocationPermission = false;
         _isPermanentlyDenied = permission == LocationPermission.deniedForever;
-        _isCheckingPermission = false;
       });
     }
     
@@ -133,7 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
   
   Future<void> _generateRoute() async {
     final startPoint = _effectiveStartPoint;
-
+    final avoidedPayload = _avoidedPoints.map((e) => e.toJson()).toList();
     if (startPoint == null) {
       setState(() {
         _routeError = const RouteGenerationError(
@@ -250,7 +252,7 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _useGpsAsStart = true;
       _customStartPoint = null;
-      _startPointLabel = 'Bieżaca lokalizacja GPS';
+      _startPointLabel = 'Bieżąca lokalizacja GPS';
       _routeError = null;
     });
     if(_currentPosition != null){
@@ -272,6 +274,18 @@ class _HomeScreenState extends State<HomeScreen> {
               initialZoom: 13.0,
               onTap: (tapPosition, latLng){
                 if(_isGeneratingRoute) return;
+                if(_isAvoidEditMode){
+                  setState(() {
+                    _avoidedPoints.add(
+                      AvoidedPoint(
+                        id: DateTime.now().microsecondsSinceEpoch.toString(),
+                        point: latLng,
+                      ),
+                    );
+                  });
+                  return;
+                }
+                if(_activeRoute != null) return;
                 _setCustomStartPoint(latLng);
               }
             ),
@@ -284,6 +298,18 @@ class _HomeScreenState extends State<HomeScreen> {
               if(_activeRoute!= null)...[
                 RouteMapLayers.buildPolyLines(_activeRoute!),
                 RouteMapLayers.buildMarkers(_activeRoute!),
+              ],
+              if(_avoidedPoints.isNotEmpty) ...[
+                AvoidedMapLayers.buildCircles(_avoidedPoints),
+                AvoidedMapLayers.buildMarkers(
+                  _avoidedPoints,
+                  isEditMode: _isAvoidEditMode,
+                  onRemovePoint: (pointToRemove){
+                    setState(() {
+                      _avoidedPoints.removeWhere((p)=> p.id == pointToRemove.id);
+                    });
+                  }
+                )
               ],
               if (_currentPosition != null)
                 MarkerLayer(
@@ -349,17 +375,13 @@ class _HomeScreenState extends State<HomeScreen> {
                           width: 8,
                           height: 8,
                           decoration: BoxDecoration(
-                            color: _currentPosition != null
-                                ? AppTheme.trailEmerald
-                                : Colors.red,
+                            color: _currentPosition != null ? AppTheme.trailEmerald : Colors.red,
                             shape: BoxShape.circle,
                           ),
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          _currentPosition != null
-                              ? 'Lokalizacja GPS aktywna'
-                              : 'Szukanie lokalizacji GPS...',
+                          _currentPosition != null ? 'Lokalizacja GPS aktywna' : 'Szukanie lokalizacji GPS...',
                           style: const TextStyle(
                             color: AppTheme.deepNavy,
                             fontSize: 12,
@@ -390,27 +412,68 @@ class _HomeScreenState extends State<HomeScreen> {
 
                   Align(
                     alignment: Alignment.centerRight,
-                    child: Material(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      elevation: 4,
-                      shadowColor: Colors.black.withValues(alpha: 0.18),
-                      child: InkWell(
-                        onTap: _recenterOnUser,
-                        borderRadius: BorderRadius.circular(16),
-                        child: const SizedBox(
-                          width: 48,
-                          height: 48,
-                          child: Icon(
-                            Icons.my_location_rounded,
-                            color: AppTheme.deepNavy,
-                            size: 24,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children:[
+                        AvoidModeToggleButton(
+                          isEditMode: _isAvoidEditMode,
+                          excludedCount: _avoidedPoints.length,
+                          onToggle: () {
+                            setState(() {
+                              _isAvoidEditMode = !_isAvoidEditMode;
+                            });
+                          },
+                        ),
+                        const SizedBox(height:10),
+                        Material(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(16),
+                          elevation: 4,
+                          shadowColor: Colors.black.withValues(alpha: 0.18),
+                          child: InkWell(
+                            onTap: _recenterOnUser,
+                            borderRadius: BorderRadius.circular(16),
+                            child: const SizedBox(
+                              width: 48,
+                              height: 48,
+                              child: Icon(
+                                Icons.my_location_rounded,
+                                color: AppTheme.deepNavy,
+                                size: 24,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
+                      ],
+                    ), 
                   ),
-                  if(_activeRoute == null) ...[
+                  if(_isAvoidEditMode)...[
+                    const SizedBox(height: 12),
+                    AvoidEditPanel(
+                      excludedCount: _avoidedPoints.length,
+                      hasActiveRoute: _activeRoute != null,
+                      onClearAll: (){
+                        setState(() {
+                          _avoidedPoints.clear();
+                        });
+                      },
+                      onDone: () {
+                        setState(() {
+                          _isAvoidEditMode = false;
+                        });
+                      },
+                      onRecalculateRoute: (){
+                        setState(() {
+                          _isAvoidEditMode = false;
+                        });
+                        _generateRoute();
+                      },
+                    ),
+                    if(_activeRoute != null)
+                      SizedBox(
+                        height: MediaQuery.of(context).size.height * 0.24,
+                      ),
+                  ] else if(_activeRoute == null) ...[
                     if (_routeError != null) ...[
                       const SizedBox(height: 12),
                       RouteErrorCard(
@@ -518,7 +581,6 @@ class _HomeScreenState extends State<HomeScreen> {
             },
           ),
           
-
           if (!_hasLocationPermission)
             LocationPermissionCard(
               isPermanentlyDenied: _isPermanentlyDenied,
@@ -528,29 +590,6 @@ class _HomeScreenState extends State<HomeScreen> {
               },
             ),
         ],
-      ),
-    );
-  
-  }
-
-  Widget _buildRecenterButton() {
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
-      elevation: 4,
-      shadowColor: Colors.black.withValues(alpha: 0.18),
-      child: InkWell(
-        onTap: _recenterOnUser,
-        borderRadius: BorderRadius.circular(16),
-        child: const SizedBox(
-          width: 48,
-          height: 48,
-          child: Icon(
-            Icons.my_location_rounded,
-            color: AppTheme.deepNavy,
-            size: 24,
-          ),
-        ),
       ),
     );
   }
