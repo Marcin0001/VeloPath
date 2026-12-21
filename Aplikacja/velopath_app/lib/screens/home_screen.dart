@@ -46,6 +46,7 @@ class _HomeScreenState extends State<HomeScreen> {
   GeneratedRoute? _activeRoute;
   bool _isAvoidEditMode = false;
   final List<AvoidedPoint> _avoidedPoints = [];
+  double _selectedAvoidDiameterMeters = 100.0;
 
   LatLng? get _effectiveStartPoint => _useGpsAsStart ? _currentPosition : _customStartPoint;
   @override
@@ -280,6 +281,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       AvoidedPoint(
                         id: DateTime.now().microsecondsSinceEpoch.toString(),
                         point: latLng,
+                        radiusMeters: _selectedAvoidDiameterMeters / 2.0,
                       ),
                     );
                   });
@@ -452,6 +454,12 @@ class _HomeScreenState extends State<HomeScreen> {
                     AvoidEditPanel(
                       excludedCount: _avoidedPoints.length,
                       hasActiveRoute: _activeRoute != null,
+                      selectedDiameterMeters: _selectedAvoidDiameterMeters,
+                      onDiameterChanged: (value) {
+                        setState(() {
+                          _selectedAvoidDiameterMeters = value;
+                        });
+                      },
                       onClearAll: (){
                         setState(() {
                           _avoidedPoints.clear();

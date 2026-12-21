@@ -19,7 +19,6 @@ class RouteSummarySheet extends StatefulWidget{
   State<RouteSummarySheet> createState() => _RouteSummarySheetState();
 }
 class _RouteSummarySheetState extends State<RouteSummarySheet>{
-  bool _showElevationChart = true;
 
   @override
   Widget build(BuildContext context){
@@ -241,18 +240,9 @@ class _RouteSummarySheetState extends State<RouteSummarySheet>{
                       fontWeight: FontWeight.w700,
                     ),
                   ),
-                  Switch.adaptive(
-                    value: _showElevationChart,
-                    activeTrackColor: AppTheme.trailEmerald,
-                    onChanged: (val) {
-                      setState((){
-                        _showElevationChart = val;
-                      });
-                    },
-                  ),
                 ],
               ),
-              if(_showElevationChart && route.elevationProfile.length >= 2)
+              if(route.elevationProfile.length >= 2)
               _ElevationChartCard(
                 elevations: route.elevationProfile,
               totalDistanceKm: route.distanceKm,

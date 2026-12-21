@@ -113,6 +113,8 @@ class AvoidModeToggleButton extends StatelessWidget{
 class AvoidEditPanel extends StatelessWidget{
   final int excludedCount;
   final bool hasActiveRoute;
+  final double selectedDiameterMeters;
+  final ValueChanged<double> onDiameterChanged;
   final VoidCallback onClearAll;
   final VoidCallback onDone;
   final VoidCallback? onRecalculateRoute;
@@ -121,6 +123,8 @@ class AvoidEditPanel extends StatelessWidget{
     super.key,
     required this.excludedCount,
     required this.hasActiveRoute,
+    required this.selectedDiameterMeters,
+    required this.onDiameterChanged,
     required this.onClearAll,
     required this.onDone,
     this.onRecalculateRoute,
@@ -204,7 +208,53 @@ class AvoidEditPanel extends StatelessWidget{
                 ),
             ],
           ),
-          const SizedBox(height:12),
+          const SizedBox(height:10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children:[
+              const Text(
+                'Średnica nowej strefy',
+                style: TextStyle(
+                  color:AppTheme.deepNavy,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8,vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF2F2),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '${selectedDiameterMeters.round()} m',
+                  style: const TextStyle(
+                    color: Color(0xFFDC2626),
+                    fontSize:12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 4,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+              activeTrackColor: const Color(0xFFDC2626),
+              inactiveTrackColor: const Color(0xFFFEE2E2),
+              thumbColor: const Color(0xFFDC2626),
+            ),
+            child: Slider(
+              value: selectedDiameterMeters,
+              min:100.0,
+              max: 1000.0,
+              divisions: 18,
+              onChanged: onDiameterChanged,
+            ),
+          ),
+          const SizedBox(height: 4),
           Row(
             children: [
               Expanded(
