@@ -17,4 +17,4 @@
 *.pkl
 
 # --- Cache files ---
-cache/*
+cache/
