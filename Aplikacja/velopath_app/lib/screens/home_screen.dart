@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/widget_previews.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
@@ -18,6 +19,7 @@ import '../models/route_generation_error.dart';
 import '../widgets/route_error_card.dart';
 import '../models/avoided_point.dart';
 import '../widgets/avoided_map_overlay.dart';
+import '../services/routing_api_service.dart';
 
 
 class HomeScreen extends StatefulWidget{
@@ -47,6 +49,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isAvoidEditMode = false;
   final List<AvoidedPoint> _avoidedPoints = [];
   double _selectedAvoidDiameterMeters = 100.0;
+  final RoutingApiService _routingApi = RoutingApiService();
 
   LatLng? get _effectiveStartPoint => _useGpsAsStart ? _currentPosition : _customStartPoint;
   @override
@@ -57,6 +60,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _positionStream?.cancel();
+    _routingApi.dispose();
     super.dispose();
   }
   Future<void> _checkInitialPermission() async {
@@ -136,7 +140,6 @@ class _HomeScreenState extends State<HomeScreen> {
   
   Future<void> _generateRoute() async {
     final startPoint = _effectiveStartPoint;
-    final avoidedPayload = _avoidedPoints.map((e) => e.toJson()).toList();
     if (startPoint == null) {
       setState(() {
         _routeError = const RouteGenerationError(
@@ -157,51 +160,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
     try {
       
-      await Future.delayed(const Duration(seconds: 1));
-      if (!mounted) return;
 
-      final radiusDeg = (_targetDistanceKm / 6.28) / 111.0;
-      List<LatLng> arcPoints(int fromStep, int toStep) {
-        return List.generate(toStep - fromStep + 1, (idx) {
-          final angle = ((fromStep + idx) / 36) * 2 * math.pi;
-          return LatLng(
-            startPoint.latitude + radiusDeg * (1 - math.cos(angle)),
-            startPoint.longitude + (radiusDeg * 1.4) * math.sin(angle),
-          );
-        });
-      }
-
-      final isCity = _selectedProfile == BikeProfile.city;
-      final avgSpeedKmh = isCity ? 18.0 : 15.0;
-      final minutes = ((_targetDistanceKm / avgSpeedKmh) * 60).round();
-
-      final route = GeneratedRoute(
-        name: 'Wyznaczona pętla',
-        bounds: null,
-        segments: [
-          RouteSegment(
-            points: arcPoints(0, 14),
-            surfaceType: RoadSurfaceType.bikePath,
-          ),
-          RouteSegment(
-            points: arcPoints(14, 26),
-            surfaceType: RoadSurfaceType.forestGravel,
-          ),
-          RouteSegment(
-            points: arcPoints(26, 36),
-            surfaceType: RoadSurfaceType.generalRoad,
-          ),
-        ],
+      final route = await _routingApi.generateLoop(
+        startPoint: startPoint,
         distanceKm: _targetDistanceKm,
-        estimatedDuration: Duration(minutes: minutes),
-        elevationGainM: (_targetDistanceKm * (isCity ? 9 : 18)).round(),
-        elevationProfile: const [
-          182, 186, 195, 204, 198, 212, 226, 219, 208, 194, 189, 182
-        ],
-        bikePathPercent: isCity ? 62 : 24,
-        forestGravelPercent: isCity ? 18 : 61,
-        roadPercent: isCity ? 20 : 15,
+        profile: _selectedProfile,
+        avoidedPoints: _avoidedPoints
       );
+      if(!mounted) return;
 
      setState(() {
         _activeRoute = route;

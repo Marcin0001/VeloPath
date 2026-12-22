@@ -191,7 +191,7 @@ class _RouteSummarySheetState extends State<RouteSummarySheet>{
                       ),
                       if(route.roadPercent>0)
                       Expanded(
-                        flex: route.forestGravelPercent,
+                        flex: route.roadPercent,
                         child: Container(color: const Color(0xFF475569)),
                       ),
                     ],
