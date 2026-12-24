@@ -3,6 +3,7 @@ import osmnx as ox
 import time
 from typing import Any, Hashable
 import networkx as nx
+from collections import defaultdict
 
 from src.graph_part_cache import GraphPartCache
 
@@ -28,18 +29,15 @@ class GraphLoadError(RuntimeError):
     """Data loading or OSMnx graph building error"""
 
 def _match_edges_by_osmid(
-    graph: Any,
+    edges_by_osmid: dict[Any, list[tuple[Hashable, Hashable]]],
     osmid: Any
 ) -> list[tuple[Hashable, Hashable]]:
     if osmid is None:
         return []
-    target_ids = set(osmid) if isinstance(osmid, (list, tuple, set)) else {osmid}
+    target_ids = osmid if isinstance(osmid, (list, tuple, set)) else (osmid,)
     matched_edges: list[tuple[Hashable, Hashable]] = []
-    for u, v, data in graph.edges(data = True):
-        edge_osmid = data.get("osmid")
-        edge_ids = set(edge_osmid) if isinstance(edge_osmid, (list, tuple, set)) else {edge_osmid}
-        if edge_ids & target_ids:
-            matched_edges.append((u, v))
+    for target_id in target_ids:
+        matched_edges.extend(edges_by_osmid.get(target_id, ()))
     return matched_edges
 
 def _fetch_osm_restrictions(
@@ -85,16 +83,28 @@ def _fetch_osm_restrictions(
 
     return restrictions
 
+def _build_edges_by_osmid_dict(graph: Any) -> dict[Any, list[tuple[Hashable, Hashable]]]:
+    edges_by_osmid: dict[Any, list[tuple[Hashable, Hashable]]] = defaultdict(list)
+    for u, v, data in graph.edges(data=True):
+        edge_osmid = data.get("osmid")
+        if edge_osmid is None:
+            continue
+        edge_ids = edge_osmid if isinstance(edge_osmid, (list, tuple, set)) else (edge_osmid,)
+        for edge_id in edge_ids:
+            edges_by_osmid[edge_id].append((u, v))
+    return edges_by_osmid
+
 def extract_turn_restrictions(
     graph: Any,
     restrictions: list[dict[str, Any]]
 ) -> set[tuple[Hashable, Hashable, Hashable]]:
     forbidden: set[tuple[Hashable, Hashable, Hashable]] = set()
+    edges_by_osmid = _build_edges_by_osmid_dict(graph)
 
     for restriction in restrictions:
         restriction_type = restriction.get("restriction", "")
-        from_edges = _match_edges_by_osmid(graph = graph, osmid = restriction.get("from_osmid"))
-        to_edges = _match_edges_by_osmid(graph = graph, osmid = restriction.get("to_osmid"))
+        from_edges = _match_edges_by_osmid(edges_by_osmid = edges_by_osmid, osmid = restriction.get("from_osmid"))
+        to_edges = _match_edges_by_osmid(edges_by_osmid = edges_by_osmid, osmid = restriction.get("to_osmid"))
         via_nodes = restriction.get("via_osmid") or []
 
         for u, via in from_edges:
