@@ -20,7 +20,7 @@ class RoutingApiService {
   RoutingApiService({
     this.baseUrl = defaultBaseUrl,
     http.Client? client,
-    this.timeout = const Duration(seconds: 60),
+    this.timeout = const Duration(seconds: 1000),
   }) : _client = client ?? http.Client();
 
   Future<GeneratedRoute> generateLoop({

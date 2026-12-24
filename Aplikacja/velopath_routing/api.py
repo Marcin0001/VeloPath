@@ -225,7 +225,7 @@ def _remove_avoided_zones(graph: Any, avoided_points: list[AvoidedZone]) ->Any:
             if intersects: 
                 break
         if intersects:
-            edges_to_remove((u,v,key))
+            edges_to_remove.append((u,v,key))
     if edges_to_remove:
         working_graph.remove_edges_from(edges_to_remove)
     return working_graph
