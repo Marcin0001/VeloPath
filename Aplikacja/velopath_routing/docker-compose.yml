@@ -1,0 +1,9 @@
+services:
+  backend:
+    build: .
+    container_name: velopath-api
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./cache:/app/cache
+    restart: unless-stopped
