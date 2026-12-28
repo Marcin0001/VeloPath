@@ -393,10 +393,7 @@ class _HomeScreenState extends State<HomeScreen> {
           style: const TextStyle(color: AppTheme.textSecondary),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Kontynuuj jazdę'),
-          ),
+          
           ElevatedButton(
             onPressed: () => Navigator.of(dialogContext).pop(true),
             style: ElevatedButton.styleFrom(
