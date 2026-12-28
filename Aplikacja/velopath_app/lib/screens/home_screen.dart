@@ -20,7 +20,7 @@ import '../widgets/route_error_card.dart';
 import '../models/avoided_point.dart';
 import '../widgets/avoided_map_overlay.dart';
 import '../services/routing_api_service.dart';
-
+import '../widgets/active_ride_panel.dart';
 
 class HomeScreen extends StatefulWidget{
     const HomeScreen({super.key});
@@ -50,6 +50,33 @@ class _HomeScreenState extends State<HomeScreen> {
   final List<AvoidedPoint> _avoidedPoints = [];
   double _selectedAvoidDiameterMeters = 100.0;
   final RoutingApiService _routingApi = RoutingApiService();
+  bool _isRiding = false;
+  bool _followUser = true;
+  bool _gpsStreamError = false;
+  LatLng? _rideStartPoint; // zadanie #107
+
+  final Distance _distanceCalc = const Distance();
+  LatLng? _lastAcceptedRidePos;
+  double _traveledKm = 0.0;
+  double _remainingKm = 0.0;
+  List<LatLng> _rideRoutePoints = const [];
+  List<double> _rideCumDistM = const [];
+  int _rideProgressIdx = 0;
+
+  String get _rideGpsStatusText {
+    if (!_hasLocationPermission) return 'Brak uprawnień do GPS';
+    if (_gpsStreamError) return 'Problem z odczytem GPS';
+    if (_currentPosition != null) return 'Śledzenie GPS aktywne';
+    return 'Szukanie sygnału GPS...';
+  }
+
+  Color get _rideGpsStatusColor {
+    if (!_hasLocationPermission || _gpsStreamError) {
+      return AppTheme.dangerRed;
+    }
+    if (_currentPosition != null) return AppTheme.trailEmerald;
+    return AppTheme.basicRoad;
+  }
 
   LatLng? get _effectiveStartPoint => _useGpsAsStart ? _currentPosition : _customStartPoint;
   @override
@@ -120,20 +147,40 @@ class _HomeScreenState extends State<HomeScreen> {
         Geolocator.getPositionStream(locationSettings: settings).listen(
       (Position pos) {
         if (!mounted) return;
+        final newPos = LatLng(pos.latitude, pos.longitude);
         setState(() {
-          _currentPosition = LatLng(pos.latitude, pos.longitude);
+          _currentPosition = newPos;
+          _gpsStreamError = false;
           if (pos.heading >= 0) {
             _currentHeading = pos.heading;
           }
+          if (_isRiding) {
+            _updateRideProgress(pos, newPos);
+          }
         });
+        if (_isRiding && _followUser) {
+          _mapController.move(newPos, _mapController.camera.zoom);
+        }
+      },
+      onError: (_) {
+        if (!mounted) return;
+        setState(() => _gpsStreamError = true);
       },
     );
   }
     
-  void _recenterOnUser(){
-    if(_currentPosition != null){
+  void _recenterOnUser() {
+    if (_isRiding) {
+      final target = _currentPosition ?? _rideStartPoint;
+      if (target != null) {
+        setState(() => _followUser = true);
+        _mapController.move(target, math.max(_mapController.camera.zoom, 16.0));
+        return;
+      }
+    }
+    if (_currentPosition != null) {
       _mapController.move(_currentPosition!, 15.0, offset: const Offset(0, -130));
-    } else{
+    } else {
       _requestLocationPermission();
     }
   }
@@ -228,10 +275,168 @@ class _HomeScreenState extends State<HomeScreen> {
       _requestLocationPermission();
     }
   }
+  void _startRide() {
+    final route = _activeRoute;
+    final start = _effectiveStartPoint ?? _currentPosition;
+    if (route == null || start == null) return;
+
+    final pts = <LatLng>[];
+    for (final seg in route.segments) { 
+      if (seg.points.isEmpty) continue;
+      if (pts.isEmpty) {
+        pts.addAll(seg.points);
+      } else {
+        pts.addAll(seg.points.skip(1));
+      }
+    }
+
+    final cumDists =
+        pts.length >= 2 ? List<double>.filled(pts.length, 0.0) : const <double>[];
+    for (int i = 1; i < pts.length; i++) {
+      cumDists[i] =
+          cumDists[i - 1] + _distanceCalc.as(LengthUnit.Meter, pts[i - 1], pts[i]);
+    }
+
+    setState(() {
+      _isRiding = true;
+      _isAvoidEditMode = false;
+      _followUser = true;
+      _rideStartPoint = start;
+      _rideRoutePoints = pts;
+      _rideCumDistM = cumDists;
+      _rideProgressIdx = 0;
+      _traveledKm = 0.0;
+      _remainingKm = cumDists.isNotEmpty && cumDists.last > 0
+          ? cumDists.last / 1000.0
+          : route.distanceKm;
+      _lastAcceptedRidePos = null;
+    });
+
+    _mapController.move(_currentPosition ?? start, 16.0);
+  }
+
+  void _updateRideProgress(Position pos, LatLng newPos) {
+    if (_lastAcceptedRidePos == null) {
+      if (pos.accuracy <= 35.0) {
+        _lastAcceptedRidePos = newPos;
+      }
+    } else if (pos.accuracy <= 30.0) {
+      final stepM = _distanceCalc.as(
+        LengthUnit.Meter,
+        _lastAcceptedRidePos!,
+        newPos,
+      );
+      if (stepM >= 3.0) {
+        _traveledKm += stepM / 1000.0;
+        _lastAcceptedRidePos = newPos;
+      }
+    }
+
+    if (pos.accuracy <= 50.0) {
+      _updateRemainingDistance(newPos);
+    }
+  }
+
+  void _updateRemainingDistance(LatLng currentPos) {
+    if (_rideRoutePoints.length < 2 ||
+        _rideCumDistM.isEmpty ||
+        _rideCumDistM.last <= 0) {
+      final totalKm = _activeRoute?.distanceKm ?? 0.0;
+      _remainingKm = (totalKm - _traveledKm).clamp(0.0, totalKm);
+      return;
+    }
+
+    final totalM = _rideCumDistM.last;
+    final maxLookaheadM = math.min(400.0, totalM * 0.25);
+
+    int bestIdx = _rideProgressIdx;
+    double bestDistM = _distanceCalc.as(
+      LengthUnit.Meter,
+      currentPos,
+      _rideRoutePoints[_rideProgressIdx],
+    );
+
+    for (int i = _rideProgressIdx + 1; i < _rideRoutePoints.length; i++) {
+      final aheadM = _rideCumDistM[i] - _rideCumDistM[_rideProgressIdx];
+      if (aheadM > maxLookaheadM && i > _rideProgressIdx + 1) break;
+      final d = _distanceCalc.as(LengthUnit.Meter, currentPos, _rideRoutePoints[i]);
+      if (d < bestDistM) {
+        bestDistM = d;
+        bestIdx = i;
+      }
+    }
+
+    if (bestDistM <= 80.0 && bestIdx > _rideProgressIdx) {
+      _rideProgressIdx = bestIdx;
+    }
+
+    _remainingKm = math.max(0.0, (totalM - _rideCumDistM[_rideProgressIdx]) / 1000.0);
+  }
+
+  Future<void> _confirmEndRide() async {
+    final distText = _traveledKm < 1.0
+        ? '${(_traveledKm * 1000).round()} m'
+        : '${_traveledKm.toStringAsFixed(1)} km';
+
+    final shouldEnd = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text(
+          'Zakończyć jazdę?',
+          style: TextStyle(
+            color: AppTheme.deepNavy,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: Text(
+          'Przebyto $distText. Wrócisz do podsumowania trasy.',
+          style: const TextStyle(color: AppTheme.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Kontynuuj jazdę'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.dangerRed,
+              foregroundColor: AppTheme.cardLight,
+              elevation: 0,
+            ),
+            child: const Text('Zakończ'),
+          ),
+        ],
+      ),
+    );
+
+    if (shouldEnd == true && mounted) {
+      setState(() {
+        _isRiding = false;
+        _followUser = true;
+        _rideStartPoint = null;
+      });
+      final bounds = _activeRoute?.effectiveBounds;
+      if (bounds != null) {
+        _mapController.fitCamera(
+          CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.fromLTRB(36, 175, 36, 310),
+          ),
+        );
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: !_isRiding,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop && _isRiding) _confirmEndRide();
+  },
+  child:
+    Scaffold(
       body: Stack(
         children: [
           FlutterMap(
@@ -239,8 +444,13 @@ class _HomeScreenState extends State<HomeScreen> {
             options: MapOptions(
               initialCenter: _initialCenter,
               initialZoom: 13.0,
+              onPositionChanged: (_, hasGesture) {
+                if (_isRiding && hasGesture && _followUser) {
+                  setState(() => _followUser = false);
+                }
+              },
               onTap: (tapPosition, latLng){
-                if(_isGeneratingRoute) return;
+                if (_isGeneratingRoute || _isRiding) return;
                 if(_isAvoidEditMode){
                   setState(() {
                     _avoidedPoints.add(
@@ -304,7 +514,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               Padding(
-                padding: const EdgeInsets.only(bottom: 395),
+                padding: EdgeInsets.only(bottom: _isRiding ? 210 : 395),
                 child: RichAttributionWidget(
                   alignment: AttributionAlignment.bottomLeft,
                   attributions: [
@@ -322,60 +532,61 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.95),
-                      borderRadius: BorderRadius.circular(20),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.1),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            color: _currentPosition != null ? AppTheme.trailEmerald : Colors.red,
-                            shape: BoxShape.circle,
+                  if(!_isRiding)...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.95),
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.1),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _currentPosition != null ? 'Lokalizacja GPS aktywna' : 'Szukanie lokalizacji GPS...',
-                          style: const TextStyle(
-                            color: AppTheme.deepNavy,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                        ],
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: _currentPosition != null ? AppTheme.trailEmerald : Colors.red,
+                              shape: BoxShape.circle,
+                            ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          Text(
+                            _currentPosition != null ? 'Lokalizacja GPS aktywna' : 'Szukanie lokalizacji GPS...',
+                            style: const TextStyle(
+                              color: AppTheme.deepNavy,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
+                    const SizedBox(height: 10),
 
-                  StartPointSelector(
-                    label: _startPointLabel,
-                    isUsingGps: _useGpsAsStart,
-                    hasGpsFix: _currentPosition != null,
-                    mapTilerApiKey: _mapTilerApiKey,
-                    onUseGpsPressed: _resetStartToGps,
-                    onLocationSelected: (point,placeName){
-                      _setCustomStartPoint(point, label: placeName, moveCamera: true);
-                    },
-                  ),
-                  if(_activeRoute!=null)...[
-                    const SizedBox(height:8),
-                    const RouteMapLegend(),
+                    StartPointSelector(
+                      label: _startPointLabel,
+                      isUsingGps: _useGpsAsStart,
+                      hasGpsFix: _currentPosition != null,
+                      mapTilerApiKey: _mapTilerApiKey,
+                      onUseGpsPressed: _resetStartToGps,
+                      onLocationSelected: (point,placeName){
+                        _setCustomStartPoint(point, label: placeName, moveCamera: true);
+                      },
+                    ),
+                    if(_activeRoute!=null)...[
+                      const SizedBox(height:8),
+                      const RouteMapLegend(),
+                    ],
                   ],
-
                   const Spacer(),
 
                   Align(
@@ -383,16 +594,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children:[
-                        AvoidModeToggleButton(
-                          isEditMode: _isAvoidEditMode,
-                          excludedCount: _avoidedPoints.length,
-                          onToggle: () {
-                            setState(() {
-                              _isAvoidEditMode = !_isAvoidEditMode;
-                            });
-                          },
-                        ),
-                        const SizedBox(height:10),
+                        if(!_isRiding)...[
+                          AvoidModeToggleButton(
+                            isEditMode: _isAvoidEditMode,
+                            excludedCount: _avoidedPoints.length,
+                            onToggle: () {
+                              setState(() {
+                                _isAvoidEditMode = !_isAvoidEditMode;
+                              });
+                            },
+                          ),
+                          const SizedBox(height:10),
+                        ],
                         Material(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(16),
@@ -401,12 +614,14 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: InkWell(
                             onTap: _recenterOnUser,
                             borderRadius: BorderRadius.circular(16),
-                            child: const SizedBox(
+                            child: SizedBox(
                               width: 48,
                               height: 48,
                               child: Icon(
                                 Icons.my_location_rounded,
-                                color: AppTheme.deepNavy,
+                                color: _isRiding && _followUser
+                                    ? AppTheme.trailEmerald
+                                    : AppTheme.deepNavy,
                                 size: 24,
                               ),
                             ),
@@ -415,7 +630,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       ],
                     ), 
                   ),
-                  if(_isAvoidEditMode)...[
+                  if (_isRiding)
+                    const SizedBox(height: 196)
+                  else if(_isAvoidEditMode)...[
                     const SizedBox(height: 12),
                     AvoidEditPanel(
                       excludedCount: _avoidedPoints.length,
@@ -537,23 +754,30 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
 
-          if(_activeRoute!= null)
-          RouteSummarySheet(
-            route: _activeRoute!,
-            onClose: (){
-              setState(() {
-                _activeRoute = null;
-              });
-            },
-            onStartRide: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Rozpoczęto nawigację.'),
-                  behavior: SnackBarBehavior.floating,
-                ),
-              );
-            },
-          ),
+          if (_isRiding)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: ActiveRidePanel(
+                traveledKm: _traveledKm,
+                remainingKm: _remainingKm,
+                gpsStatus: _rideGpsStatusText,
+                gpsStatusColor: _rideGpsStatusColor,
+                followUser: _followUser,
+                onEndRide: _confirmEndRide,
+              ),
+            )
+          else if (_activeRoute != null)
+            RouteSummarySheet(
+              route: _activeRoute!,
+              onClose: () {
+                setState(() {
+                  _activeRoute = null;
+                });
+              },
+              onStartRide: _startRide,
+            ),
           
           if (!_hasLocationPermission)
             LocationPermissionCard(
@@ -565,6 +789,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
         ],
       ),
+    ),
     );
   }
 }
