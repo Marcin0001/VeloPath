@@ -1,10 +1,16 @@
 import pytest
 import networkx as nx
 import osmnx as ox
+import requests
+import time
+import psutil
+import csv
 from pathlib import Path
 
 from src import loop, graph_loader, gps_snapping, astar
 from typing import Hashable, Any
+
+API_URL = "http://127.0.0.1:8000/api/route/loop"
 
 class _NodesView(dict):
     def __call__(self, data: bool = False):
@@ -725,3 +731,93 @@ def test_fallback_loop_variant_missing_waypoints_error() -> None:
             n_waypoints = 3,
             weight = "length"
         )
+
+@pytest.mark.integration
+def test_loop_profile_comparison():
+    base_payload = {
+        "start_lat": 50.295769,
+        "start_lon": 18.955773,
+        "distance_km": 15.0,
+        "n_waypoints": 3,
+        "avoided_points": []
+    }
+
+    city_response = requests.post(
+        API_URL,
+        json = {**base_payload, "profile": "city"},
+        timeout = 180
+    )
+
+    mountain_response = requests.post(
+        API_URL,
+        json = {**base_payload, "profile": "mountain"},
+        timeout = 180
+    )
+
+    city = city_response.json()
+    mountain = mountain_response.json()
+
+    assert city["profile"] == "city"
+    assert mountain["profile"] == "mountain"
+    assert city["segments"] != mountain["segments"] or (
+        city["forest_gravel_percent"],
+        city["road_percent"]
+    ) != (
+        mountain["forest_gravel_percent"],
+        mountain["road_percent"]
+    )
+
+@pytest.mark.integration
+@pytest.mark.parametrize("distance_km", [2.0, 3.0, 4.0, 5.0, 7.0, 10.0, 12.0, 14.0])
+def test_short_loop_performance(distance_km: float) -> None:
+    payload = {
+        "start_lat": 50.295769,
+        "start_lon": 18.955773,
+        "distance_km": distance_km,
+        "profile": "city",
+        "n_waypoints": 3,
+        "avoided_points": []
+    }
+
+    start = time.perf_counter()
+    response = requests.post(API_URL, json = payload, timeout = 180)
+    duration_s = time.perf_counter() - start
+
+    print(f"distance_km = {distance_km}: {duration_s:.2f}s")
+    assert response.status_code == 200, response.text
+
+@pytest.mark.integration
+@pytest.mark.parametrize("distance_km", [15.0, 30.0, 45.0, 60.0, 80.0, 100.0])
+def test_long_loop_duration_and_memory_usage(distance_km: float, tmp_path: Path) -> None:
+    process = psutil.Process()
+    rss_before = process.memory_info().rss / (1024 ** 2)
+
+    payload = {
+        "start_lat": 50.295769,
+        "start_lon": 18.955773,
+        "distance_km": distance_km,
+        "profile": "city",
+        "n_waypoints": 3,
+        "avoided_points": []
+    }
+
+    start = time.perf_counter()
+    response = requests.post(API_URL, json = payload, timeout = 1000)
+    duration_s = time.perf_counter() - start
+
+    rss_after = process.memory_info().rss / (1024 ** 2)
+    assert response.status_code == 200, response.text
+
+    report_path = Path("long_route_perf.csv")
+    write_header = not report_path.exists()
+    with report_path.open("a", newline = "", encoding = "utf-8") as file:
+        writer = csv.writer(file)
+        if write_header:
+            writer.writerow(["distance_km","duration_s","rss_before","rss_after","delta_rss"])
+        writer.writerow([
+            distance_km,
+            round(duration_s, 2),
+            round(rss_before, 2),
+            round(rss_after, 2),
+            round(rss_after - rss_before, 2)
+        ])
