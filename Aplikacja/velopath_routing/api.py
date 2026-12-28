@@ -60,7 +60,7 @@ app.add_middleware(
 )
 
 class ApiRouteError(Exception):
-    def __init(
+    def __init__(
             self,
             status_code: int,
             error_code: str,
