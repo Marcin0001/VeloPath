@@ -732,40 +732,40 @@ def test_fallback_loop_variant_missing_waypoints_error() -> None:
             weight = "length"
         )
 
-# @pytest.mark.integration
-# def test_loop_profile_comparison():
-#     base_payload = {
-#         "start_lat": 50.295769,
-#         "start_lon": 18.955773,
-#         "distance_km": 15.0,
-#         "n_waypoints": 3,
-#         "avoided_points": []
-#     }
+@pytest.mark.integration
+def test_loop_profile_comparison():
+    base_payload = {
+        "start_lat": 50.295769,
+        "start_lon": 18.955773,
+        "distance_km": 15.0,
+        "n_waypoints": 3,
+        "avoided_points": []
+    }
 
-#     city_response = requests.post(
-#         API_URL,
-#         json = {**base_payload, "profile": "city"},
-#         timeout = 180
-#     )
+    city_response = requests.post(
+        API_URL,
+        json = {**base_payload, "profile": "city"},
+        timeout = 180
+    )
 
-#     mountain_response = requests.post(
-#         API_URL,
-#         json = {**base_payload, "profile": "mountain"},
-#         timeout = 180
-#     )
+    mountain_response = requests.post(
+        API_URL,
+        json = {**base_payload, "profile": "mountain"},
+        timeout = 180
+    )
 
-#     city = city_response.json()
-#     mountain = mountain_response.json()
+    city = city_response.json()
+    mountain = mountain_response.json()
 
-#     assert city["profile"] == "city"
-#     assert mountain["profile"] == "mountain"
-#     assert city["segments"] != mountain["segments"] or (
-#         city["forest_gravel_percent"],
-#         city["road_percent"]
-#     ) != (
-#         mountain["forest_gravel_percent"],
-#         mountain["road_percent"]
-#     )
+    assert city["profile"] == "city"
+    assert mountain["profile"] == "mountain"
+    assert city["segments"] != mountain["segments"] or (
+        city["forest_gravel_percent"],
+        city["road_percent"]
+    ) != (
+        mountain["forest_gravel_percent"],
+        mountain["road_percent"]
+    )
 
 @pytest.mark.integration
 @pytest.mark.parametrize("distance_km", [2.0, 3.0, 4.0, 5.0, 7.0, 10.0, 12.0, 14.0])
@@ -789,7 +789,7 @@ def test_short_loop_performance(distance_km: float) -> None:
 @pytest.mark.integration
 @pytest.mark.parametrize("distance_km", [15.0, 30.0, 45.0, 60.0, 80.0, 100.0])
 def test_long_loop_duration_and_memory_usage(distance_km: float, tmp_path: Path) -> None:
-    process = psutil.Process(16720)
+    process = psutil.Process()
     rss_before = process.memory_info().rss / (1024 ** 2)
 
     payload = {
