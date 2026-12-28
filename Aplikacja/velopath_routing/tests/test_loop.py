@@ -1,10 +1,13 @@
 import pytest
 import networkx as nx
 import osmnx as ox
+import requests
 from pathlib import Path
 
 from src import loop, graph_loader, gps_snapping, astar
 from typing import Hashable, Any
+
+API_URL = "http://127.0.0.1:8000/api/route/loop"
 
 class _NodesView(dict):
     def __call__(self, data: bool = False):
@@ -725,3 +728,38 @@ def test_fallback_loop_variant_missing_waypoints_error() -> None:
             n_waypoints = 3,
             weight = "length"
         )
+
+@pytest.mark.integration
+def test_loop_profile_comparison():
+    base_payload = {
+        "start_lat": 50.295769,
+        "start_lon": 18.955773,
+        "distance_km": 15.0,
+        "n_waypoints": 3,
+        "avoided_points": []
+    }
+
+    city_response = requests.post(
+        API_URL,
+        json = {**base_payload, "profile": "city"},
+        timeout = 180
+    )
+
+    mountain_response = requests.post(
+        API_URL,
+        json = {**base_payload, "profile": "mountain"},
+        timeout = 180
+    )
+
+    city = city_response.json()
+    mountain = mountain_response.json()
+
+    assert city["profile"] == "city"
+    assert mountain["profile"] == "mountain"
+    assert city["segments"] != mountain["segments"] or (
+        city["forest_gravel_percent"],
+        city["road_percent"]
+    ) != (
+        mountain["forest_gravel_percent"],
+        mountain["road_percent"]
+    )

@@ -66,10 +66,10 @@ def test_fetch_bike_graph_calls_with_computed_bbox(tmp_path: Path, monkeypatch: 
     distance_km = 20.0
     expected_bbox = graph_loader.compute_bbox(lat, lon, distance_km)
     captured = {}
-    expected_graph = _DummyGraph(
-        nodes = [1,2],
-        edges = [(1, 2, 0)]
-    )
+    expected_graph = nx.MultiDiGraph()
+    expected_graph.add_node(1)
+    expected_graph.add_node(2)
+    expected_graph.add_edge(1, 2, key=0)
 
     def fake_graph_from_bbox(
         bbox,
@@ -87,12 +87,13 @@ def test_fetch_bike_graph_calls_with_computed_bbox(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(
         graph_loader.ox,
         "graph_from_bbox", 
-        fake_graph_from_bbox
+        fake_graph_from_bbox,
     )
 
-    graph = graph_loader.fetch_bike_graph(lat, lon, distance_km, network_type = "bike")
+    graph = graph_loader.fetch_bike_graph(lat, lon, distance_km, network_type = "bike", clean_graph=False)
 
-    assert graph == expected_graph
+    assert graph.nodes == expected_graph.nodes
+    assert graph.edges(keys=True) == expected_graph.edges
     assert captured["bbox"] == expected_bbox
     assert captured["network_type"] == "bike"
     assert captured["simplify"] == True
@@ -106,10 +107,10 @@ def test_fetch_bike_graph_pass_custom_filter_and_useful_tags(tmp_path: Path, mon
     )
     
     captured = {}
-    expected_graph = _DummyGraph(
-        nodes = [1,2],
-        edges = [(1, 2, 0)]
-    )
+    expected_graph = nx.MultiDiGraph()
+    expected_graph.add_node(1)
+    expected_graph.add_node(2)
+    expected_graph.add_edge(1, 2, key=0)
 
     monkeypatch.setattr(
         ox.settings,
@@ -147,10 +148,12 @@ def test_fetch_bike_graph_pass_custom_filter_and_useful_tags(tmp_path: Path, mon
         30.1234,
         20.5432,
         target_distance_km = 2.0,
-        network_type = "bike"
+        network_type = "bike",
+        clean_graph = False
     )
 
-    assert graph == expected_graph
+    assert graph.nodes == expected_graph.nodes
+    assert graph.edges == expected_graph.edges
     assert captured["custom_filter"] == graph_loader.BIKE_CUSTOM_FILTER
     assert captured["network_type"] == "bike"
     assert captured["simplify"] is True
