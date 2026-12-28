@@ -18,3 +18,6 @@
 
 # --- Cache files ---
 cache/
+
+# --- Performance test files ---
+long_route_perf.csv
