@@ -4,6 +4,7 @@ import '../theme/app_theme.dart';
 class ActiveRidePanel extends StatelessWidget{
   final double traveledKm;
   final double remainingKm;
+  final Duration elapsed;
   final String gpsStatus;
   final Color gpsStatusColor;
   final bool followUser;
@@ -14,6 +15,7 @@ class ActiveRidePanel extends StatelessWidget{
     super.key,
     required this.traveledKm,
     required this.remainingKm,
+    required this.elapsed,
     required this.gpsStatus,
     required this.gpsStatusColor,
     required this.followUser,
@@ -27,7 +29,19 @@ class ActiveRidePanel extends StatelessWidget{
     }
     return '${km.toStringAsFixed(1)} km';
   }
+  String _formatDuration(Duration duration) {
+    final totalSeconds = duration.inSeconds;
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
 
+    final mm = minutes.toString().padLeft(2, '0');
+    final ss = seconds.toString().padLeft(2, '0');
+    if (hours > 0) {
+      return '$hours:$mm:$ss';
+    }
+    return '$mm:$ss';
+  }
   @override
   Widget build(BuildContext context){
     return Container(
@@ -112,11 +126,19 @@ class ActiveRidePanel extends StatelessWidget{
                       valueColor: AppTheme.trailEmerald,
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: _RideMetricCard(
                       label: 'Pozostało',
-                      value: _formatDistance(traveledKm),
+                      value: _formatDistance(remainingKm),
+                      valueColor: AppTheme.deepNavy,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _RideMetricCard(
+                      label: 'Czas',
+                      value: _formatDuration(elapsed),
                       valueColor: AppTheme.deepNavy,
                     ),
                   ),

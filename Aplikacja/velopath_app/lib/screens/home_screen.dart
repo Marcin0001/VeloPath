@@ -53,8 +53,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isRiding = false;
   bool _followUser = true;
   bool _gpsStreamError = false;
-  LatLng? _rideStartPoint; // zadanie #107
-
+  LatLng? _rideStartPoint; 
   final Distance _distanceCalc = const Distance();
   LatLng? _lastAcceptedRidePos;
   double _traveledKm = 0.0;
@@ -62,7 +61,9 @@ class _HomeScreenState extends State<HomeScreen> {
   List<LatLng> _rideRoutePoints = const [];
   List<double> _rideCumDistM = const [];
   int _rideProgressIdx = 0;
-
+  Timer? _rideTimer;
+  DateTime? _rideStartedAt;
+  Duration _elapsedRideTime = Duration.zero;
   String get _rideGpsStatusText {
     if (!_hasLocationPermission) return 'Brak uprawnień do GPS';
     if (_gpsStreamError) return 'Problem z odczytem GPS';
@@ -88,6 +89,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _positionStream?.cancel();
     _routingApi.dispose();
+    _rideTimer?.cancel();
     super.dispose();
   }
   Future<void> _checkInitialPermission() async {
@@ -306,6 +308,8 @@ class _HomeScreenState extends State<HomeScreen> {
       _rideCumDistM = cumDists;
       _rideProgressIdx = 0;
       _traveledKm = 0.0;
+      _rideStartedAt = DateTime.now();
+      _elapsedRideTime = Duration.zero;
       _remainingKm = cumDists.isNotEmpty && cumDists.last > 0
           ? cumDists.last / 1000.0
           : route.distanceKm;
@@ -313,7 +317,15 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     _mapController.move(_currentPosition ?? start, 16.0);
+    _rideTimer?.cancel();
+    _rideTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_isRiding || _rideStartedAt == null) return;
+      setState(() {
+        _elapsedRideTime = DateTime.now().difference(_rideStartedAt!);
+      });
+    });
   }
+  
 
   void _updateRideProgress(Position pos, LatLng newPos) {
     if (_lastAcceptedRidePos == null) {
@@ -408,10 +420,14 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     if (shouldEnd == true && mounted) {
+      _rideTimer?.cancel();
+      _rideTimer = null;
       setState(() {
         _isRiding = false;
         _followUser = true;
         _rideStartPoint = null;
+        _rideStartedAt = null;
+        _elapsedRideTime = Duration.zero;
       });
       final bounds = _activeRoute?.effectiveBounds;
       if (bounds != null) {
@@ -759,6 +775,7 @@ class _HomeScreenState extends State<HomeScreen> {
               child: ActiveRidePanel(
                 traveledKm: _traveledKm,
                 remainingKm: _remainingKm,
+                elapsed: _elapsedRideTime,
                 gpsStatus: _rideGpsStatusText,
                 gpsStatusColor: _rideGpsStatusColor,
                 followUser: _followUser,
