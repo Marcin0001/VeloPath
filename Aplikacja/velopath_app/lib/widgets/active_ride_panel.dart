@@ -147,28 +147,51 @@ class ActiveRidePanel extends StatelessWidget{
               const SizedBox(height: 14),
               Row(
                 children: [
-                  if(onEmergencyReturn != null) ...[
-                    SizedBox(
-                      height: 50,
-                      width: 56,
-                      child: Tooltip(
-                        message: 'Powrót do startu',
+                  if (onEmergencyReturn != null) ...[
+                    Expanded(
+                      flex: 4,
+                      child: SizedBox(
+                        height: 50,
                         child: ElevatedButton(
                           onPressed: onEmergencyReturn,
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.basicRoad,
+                            backgroundColor: const Color(0xFFD97706),
                             foregroundColor: Colors.white,
                             elevation: 0,
-                            padding: EdgeInsets.zero,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14),
                             ),
                           ),
-                          child: Image.asset(
-                            'assets/icons/early_return.png',
-                            width: 28,
-                            height: 28,
-                            color: Colors.white,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Image.asset(
+                                'assets/icons/early_return.png',
+                                width: 22,
+                                height: 22,
+                                color: Colors.white,
+                                errorBuilder: (context, error, stackTrace) =>
+                                    const Icon(
+                                  Icons.u_turn_left_rounded,
+                                  size: 22,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              const Flexible(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    'Powrót',
+                                    maxLines: 1,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -176,6 +199,7 @@ class ActiveRidePanel extends StatelessWidget{
                     const SizedBox(width: 10),
                   ],
                   Expanded(
+                    flex: 5,
                     child: SizedBox(
                       height: 50,
                       child: ElevatedButton.icon(
@@ -184,16 +208,21 @@ class ActiveRidePanel extends StatelessWidget{
                           backgroundColor: const Color(0xFFDC2626),
                           foregroundColor: Colors.white,
                           elevation: 0,
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
-                        icon: const Icon(Icons.stop_circle_outlined, size:22),
-                        label: const Text(
-                          'Zakończ trasę',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
+                        icon: const Icon(Icons.stop_circle_outlined, size: 20),
+                        label: const FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Text(
+                            'Zakończ trasę',
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
                         ),
                       ),

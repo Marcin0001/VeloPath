@@ -441,6 +441,76 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _confirmEmergencyReturn() async{
+    final shouldReturn = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+        ),
+        title: Row(
+          children: [
+            Container(  
+                padding: const EdgeInsets.all(8),
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFEF3C7),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.warning_amber_rounded,
+                  color: AppTheme.basicRoad,
+                  size: 22,
+                ),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Text(
+                  'Powrót do startu?',
+                  style: TextStyle(
+                    color: AppTheme.deepNavy,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        content: const Text(
+          'Czy chcesz przerwać obecną pętlę i wyznaczyć drogę powrotną do punktu startu z Twojej bieżącej pozycji?',
+          style: TextStyle(
+            color: AppTheme.textSecondary,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.basicRoad,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text('Tak, wróć'),
+          ),
+        ],
+      ),
+    );
+
+    if(shouldReturn == true && mounted){
+      // TODO
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Powrót do startu potwierdzony (wyznaczanie trasy w #109).'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -780,6 +850,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 gpsStatusColor: _rideGpsStatusColor,
                 followUser: _followUser,
                 onEndRide: _confirmEndRide,
+                onEmergencyReturn: _confirmEmergencyReturn,
               ),
             )
           else if (_activeRoute != null)
