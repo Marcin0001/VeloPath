@@ -64,6 +64,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _rideTimer;
   DateTime? _rideStartedAt;
   Duration _elapsedRideTime = Duration.zero;
+  bool _isReturnRoute = false;
+  LatLng? _returnStartPoint;
+  final List<LatLng> _drivenPoints = [];
   String get _rideGpsStatusText {
     if (!_hasLocationPermission) return 'Brak uprawnień do GPS';
     if (_gpsStreamError) return 'Problem z odczytem GPS';
@@ -80,6 +83,23 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   LatLng? get _effectiveStartPoint => _useGpsAsStart ? _currentPosition : _customStartPoint;
+
+  (List<LatLng>, List<double>) _extractRouteProgress(GeneratedRoute route){
+    final pts = <LatLng>[];
+    for(final seg in route.segments){
+      if(seg.points.isEmpty) continue;
+      if(pts.isEmpty){
+        pts.addAll(seg.points);
+      } else{
+        pts.addAll(seg.points.skip(1));
+      }
+    }
+    final distancesFromStartM = pts.length >= 2 ? List<double>.filled(pts.length, 0.0) : const<double>[];
+    for(int i = 1; i<pts.length; i++){
+      distancesFromStartM[i] = distancesFromStartM[i-1] + _distanceCalc.as(LengthUnit.Meter, pts[i-1], pts[i]);
+    }
+    return (pts, distancesFromStartM);
+  }
   @override
   void initState() {
     super.initState();
@@ -280,41 +300,32 @@ class _HomeScreenState extends State<HomeScreen> {
   void _startRide() {
     final route = _activeRoute;
     final start = _effectiveStartPoint ?? _currentPosition;
+    
     if (route == null || start == null) return;
 
-    final pts = <LatLng>[];
-    for (final seg in route.segments) { 
-      if (seg.points.isEmpty) continue;
-      if (pts.isEmpty) {
-        pts.addAll(seg.points);
-      } else {
-        pts.addAll(seg.points.skip(1));
-      }
-    }
-
-    final cumDists =
-        pts.length >= 2 ? List<double>.filled(pts.length, 0.0) : const <double>[];
-    for (int i = 1; i < pts.length; i++) {
-      cumDists[i] =
-          cumDists[i - 1] + _distanceCalc.as(LengthUnit.Meter, pts[i - 1], pts[i]);
-    }
+    final (pts, distancesFromStartM) = _extractRouteProgress(route);
 
     setState(() {
-      _isRiding = true;
-      _isAvoidEditMode = false;
-      _followUser = true;
-      _rideStartPoint = start;
-      _rideRoutePoints = pts;
-      _rideCumDistM = cumDists;
-      _rideProgressIdx = 0;
-      _traveledKm = 0.0;
-      _rideStartedAt = DateTime.now();
-      _elapsedRideTime = Duration.zero;
-      _remainingKm = cumDists.isNotEmpty && cumDists.last > 0
-          ? cumDists.last / 1000.0
-          : route.distanceKm;
-      _lastAcceptedRidePos = null;
-    });
+    _isRiding = true;
+    _isAvoidEditMode = false;
+    _followUser = true;
+    _rideStartPoint = start;
+    _isReturnRoute = false;
+    _returnStartPoint = null;
+    _drivenPoints
+      ..clear()
+      ..add(_currentPosition ?? start);
+    _rideRoutePoints = pts;
+    _rideCumDistM = distancesFromStartM;
+    _rideProgressIdx = 0;
+    _traveledKm = 0.0;
+    _rideStartedAt = DateTime.now();
+    _elapsedRideTime = Duration.zero;
+    _remainingKm = distancesFromStartM.isNotEmpty && distancesFromStartM.last > 0
+        ? distancesFromStartM.last / 1000.0
+        : route.distanceKm;
+    _lastAcceptedRidePos = null;
+  });
 
     _mapController.move(_currentPosition ?? start, 16.0);
     _rideTimer?.cancel();
@@ -346,6 +357,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (pos.accuracy <= 50.0) {
       _updateRemainingDistance(newPos);
+    }
+
+    if(pos.accuracy <= 35.0){
+      if(_drivenPoints.isEmpty || _distanceCalc.as(LengthUnit.Meter, _drivenPoints.last,newPos) >= 15.0){
+        _drivenPoints.add(newPos);
+      }
     }
   }
 
@@ -428,6 +445,9 @@ class _HomeScreenState extends State<HomeScreen> {
         _rideStartPoint = null;
         _rideStartedAt = null;
         _elapsedRideTime = Duration.zero;
+        _isReturnRoute = false;
+        _returnStartPoint = null;
+        _drivenPoints.clear();
       });
       final bounds = _activeRoute?.effectiveBounds;
       if (bounds != null) {
@@ -500,16 +520,125 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     if(shouldReturn == true && mounted){
-      // TODO
+      await _executeEmergencyReturn();
+    }
+
+  }
+  Future<LatLng?> _captureCurrentPositionForReturn() async{
+    try{
+      final freshPos = await Geolocator.getCurrentPosition().timeout(const Duration(seconds: 6));
+      final latLng = LatLng(freshPos.latitude, freshPos.longitude);
+      if(mounted) {
+        setState(() {
+          _currentPosition = latLng;
+          if(freshPos.heading >= 0){
+            _currentHeading = freshPos.heading;
+          }
+        });
+      }
+      return latLng;
+    } catch (_) {
+      return _currentPosition;
+    }
+  }
+
+  Future<void> _executeEmergencyReturn() async {
+  if (_isGeneratingRoute) return;
+
+  final destinationStart = _rideStartPoint ?? _effectiveStartPoint;
+  if (destinationStart == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Brak zapisanego punktu startu pętli.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    return;
+  }
+
+  setState(() => _isGeneratingRoute = true);
+
+  try {
+    final currentStart = await _captureCurrentPositionForReturn();
+    if (!mounted) return;
+    if (currentStart == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Powrót do startu potwierdzony (wyznaczanie trasy w #109).'),
+          content: Text('Brak sygnału GPS — nie udało się pobrać bieżącej pozycji.'),
           behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final returnRoute = await _routingApi.generateReturnRoute(
+      startPoint: destinationStart,
+      currentPosition: currentStart,
+      profile: _selectedProfile,
+      drivenPoints: List<LatLng>.from(_drivenPoints),
+      avoidedPoints: _avoidedPoints,
+    );
+    if (!mounted) return;
+
+    final (pts, distancesFromStartM) = _extractRouteProgress(returnRoute);
+
+    setState(() {
+      _activeRoute = returnRoute;
+      _isReturnRoute = true;
+      _returnStartPoint = currentStart;
+      _rideRoutePoints = pts;
+      _rideCumDistM = distancesFromStartM;
+      _rideProgressIdx = 0;
+      _remainingKm = distancesFromStartM.isNotEmpty && distancesFromStartM.last > 0
+          ? distancesFromStartM.last / 1000.0
+          : returnRoute.distanceKm;
+      _lastAcceptedRidePos = currentStart;
+      _followUser = false; 
+      _routeError = null;
+    });
+
+    final bounds = returnRoute.effectiveBounds;
+    if (bounds != null) {
+      _mapController.fitCamera(
+        CameraFit.bounds(
+          bounds: bounds,
+          padding: const EdgeInsets.fromLTRB(36, 90, 36, 230),
         ),
       );
     }
 
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Wyznaczono powrót do startu (${returnRoute.distanceKm.toStringAsFixed(1)} km).',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  } on RouteGenerationError catch (e) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(e.message),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFFDC2626),
+      ),
+    );
+  } catch (_) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(RouteGenerationError.network().message),
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: const Color(0xFFDC2626),
+      ),
+    );
+  } finally {
+    if (mounted) {
+      setState(() => _isGeneratingRoute = false);
+    }
   }
+}
 
   @override
   Widget build(BuildContext context) {
@@ -671,7 +800,43 @@ class _HomeScreenState extends State<HomeScreen> {
                     ],
                   ],
                   const Spacer(),
-
+                  if (_isRiding && _isGeneratingRoute)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.96),
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.12),
+                            blurRadius: 10,
+                            offset: const Offset(0, 3),
+                          ),
+                        ],
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.2,
+                              color: Color(0xFFD97706),
+                            ),
+                          ),
+                          SizedBox(width: 10),
+                          Text(
+                            'Wyznaczanie powrotu do startu...',
+                            style: TextStyle(
+                              color: AppTheme.deepNavy,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   Align(
                     alignment: Alignment.centerRight,
                     child: Column(

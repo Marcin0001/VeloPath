@@ -29,24 +29,68 @@ class RoutingApiService {
     required BikeProfile profile,
     List<AvoidedPoint> avoidedPoints = const [],
     int nWaypoints = 3,
+  }) {
+    return _postForRoute(
+      path: '/api/route/loop',
+      payload: {
+        'start_lat': startPoint.latitude,
+        'start_lon': startPoint.longitude,
+        'distance_km': distanceKm,
+        'profile': _mapProfile(profile),
+        'n_waypoints': nWaypoints,
+        'avoided_points': _serializeAvoidedPoints(avoidedPoints),
+      },
+    );
+  }
+
+  Future<GeneratedRoute> generateReturnRoute({
+    required LatLng startPoint,
+    required LatLng currentPosition,
+    required BikeProfile profile,
+    List<LatLng> drivenPoints = const [],
+    List<AvoidedPoint> avoidedPoints = const [],
+  }) {
+    return _postForRoute(
+      path: '/api/route/return',
+      isReturnRoute: true,
+      payload: {
+        'start_lat': startPoint.latitude,
+        'start_lon': startPoint.longitude,
+        'current_lat': currentPosition.latitude,
+        'current_lon': currentPosition.longitude,
+        'profile': _mapProfile(profile),
+        'driven_points': drivenPoints
+            .map((p) => {'lat': p.latitude, 'lon': p.longitude})
+            .toList(),
+        'avoided_points': _serializeAvoidedPoints(avoidedPoints),
+      },
+    );
+  }
+
+  String _mapProfile(BikeProfile profile) =>
+      profile == BikeProfile.city ? 'city' : 'mountain';
+
+  List _serializeAvoidedPoints(
+    List<AvoidedPoint> avoidedPoints,
+  ) {
+    return avoidedPoints
+        .map(
+          (p) => {
+            'lat': p.point.latitude,
+            'lon': p.point.longitude,
+            'radius_m': p.radiusMeters,
+          },
+        )
+        .toList();
+  }
+
+  Future<GeneratedRoute> _postForRoute({
+    required String path,
+    required Map<String, dynamic> payload,
+    bool isReturnRoute = false,
   }) async {
-    final uri = Uri.parse('$baseUrl/api/route/loop');
-    final body = jsonEncode({
-      'start_lat': startPoint.latitude,
-      'start_lon': startPoint.longitude,
-      'distance_km': distanceKm,
-      'profile': profile == BikeProfile.city ? 'city' : 'mountain',
-      'n_waypoints': nWaypoints,
-      'avoided_points': avoidedPoints
-          .map(
-            (p) => {
-              'lat': p.point.latitude,
-              'lon': p.point.longitude,
-              'radius_m': p.radiusMeters,
-            },
-          )
-          .toList(),
-    });
+    final uri = Uri.parse('$baseUrl$path');
+    final body = jsonEncode(payload);
 
     try {
       final response = await _client
@@ -66,12 +110,12 @@ class RoutingApiService {
         return _parseRoute(decoded);
       }
 
-      throw _parseApiError(decoded);
+      throw _parseApiError(decoded, isReturnRoute: isReturnRoute);
     } on RouteGenerationError {
       rethrow;
     } on TimeoutException {
       throw const RouteGenerationError(
-        type: RouteErrorType.isolatedStartPoint, 
+        type: RouteErrorType.isolatedStartPoint,
         title: 'Przekroczono czas oczekiwania',
         message: 'Serwer zbyt długo wyznaczał trasę lub pobierał dane mapy.',
         tip: 'Spróbuj mniejszego dystansu albo ponów próbę za chwilę.',
@@ -111,12 +155,12 @@ class RoutingApiService {
     }
 
     final rawElevation = json['elevation_profile'] as List<dynamic>? ?? const [];
-    
-    final elevationProfile = rawElevation.map((e) => (e as num).toDouble()).toList();
+    final elevationProfile =
+        rawElevation.map((e) => (e as num).toDouble()).toList();
 
     return GeneratedRoute(
       name: (json['name'] as String?) ?? 'Wyznaczona pętla',
-      bounds: null, 
+      bounds: null,
       segments: segments,
       distanceKm: (json['distance_km'] as num? ?? 0).toDouble(),
       estimatedDuration: Duration(
@@ -141,7 +185,10 @@ class RoutingApiService {
     }
   }
 
-  RouteGenerationError _parseApiError(Map<String, dynamic> json) {
+  RouteGenerationError _parseApiError(
+    Map<String, dynamic> json, {
+    bool isReturnRoute = false,
+  }) {
     final code = json['error_code'] as String?;
     final message = (json['message'] as String?) ??
         'Nie udało się wyznaczyć trasy dla podanych parametrów.';
@@ -152,7 +199,9 @@ class RoutingApiService {
           type: RouteErrorType.isolatedStartPoint,
           title: 'Brak drogi w pobliżu',
           message: message,
-          tip: 'Przesuń punkt startu bliżej ulicy lub ścieżki rowerowej.',
+          tip: isReturnRoute
+              ? 'Upewnij się, że bieżąca pozycja i start znajdują się blisko drogi.'
+              : 'Przesuń punkt startu bliżej ulicy lub ścieżki rowerowej.',
         );
       case 'AVOID_BLOCKS_START':
         return RouteGenerationError(
@@ -164,9 +213,20 @@ class RoutingApiService {
       case 'CANNOT_CLOSE_LOOP':
         return RouteGenerationError(
           type: RouteErrorType.isolatedStartPoint,
-          title: 'Nie udało się zamknąć pętli',
+          title: isReturnRoute
+              ? 'Nie udało się wyznaczyć powrotu'
+              : 'Nie udało się zamknąć pętli',
           message: message,
-          tip: 'Zmniejsz dystans, zmień profil roweru albo usuń część wykluczeń.',
+          tip: isReturnRoute
+              ? 'Zmień profil roweru albo usuń część wykluczeń na trasie powrotnej.'
+              : 'Zmniejsz dystans, zmień profil roweru albo usuń część wykluczeń.',
+        );
+      case 'MAP_DATA_UNAVAILABLE':
+        return RouteGenerationError(
+          type: RouteErrorType.isolatedStartPoint,
+          title: 'Brak danych mapy',
+          message: message,
+          tip: 'Spróbuj ponownie za chwilę lub sprawdź połączenie serwera z internetem.',
         );
       default:
         return RouteGenerationError(
