@@ -72,7 +72,7 @@ class _RouteSummarySheetState extends State<RouteSummarySheet>{
                           ),
                         ),
                         Text(
-                          'Przeciągnij w górę, aby zobaczyć profil i nawierzchnię',
+                          'Przeciągnij w górę, aby zobaczyć nawierzchnię',
                           style: TextStyle(
                             color:AppTheme.textSecondary,
                             fontSize:11.5,
@@ -122,18 +122,6 @@ class _RouteSummarySheetState extends State<RouteSummarySheet>{
                       ),
                     ),
                   ),
-                  const SizedBox(width:10),
-                  Expanded(
-                    child: _MetricTile(
-                      label: 'Przewyższenia',
-                      value: '+${route.elevationGainM} m',
-                      iconWidget: Image.asset(
-                        'assets/icons/przewyzszenie.png',
-                        width:22,
-                        height: 22,
-                      ),
-                    ),
-                  ),
                 ],
               ),
               const SizedBox(height: 14),
@@ -165,7 +153,7 @@ class _RouteSummarySheetState extends State<RouteSummarySheet>{
                 child: Divider(color: Color(0xFFE2E8F0), height:1),
               ),
               const Text(
-                'Struktura nawierzchni i bezpieczeństwo',
+                'Struktura nawierzchni',
                 style: TextStyle(
                   color: AppTheme.deepNavy,
                   fontSize:14,
@@ -223,29 +211,6 @@ class _RouteSummarySheetState extends State<RouteSummarySheet>{
                     ),
                   ),
                 ],
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 16),
-                child: Divider(color: Color(0xFFE2E8F0), height: 1),
-              ),
-
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Profil wysokościowy',
-                    style: TextStyle(
-                      color: AppTheme.deepNavy,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ],
-              ),
-              if(route.elevationProfile.length >= 2)
-              _ElevationChartCard(
-                elevations: route.elevationProfile,
-              totalDistanceKm: route.distanceKm,
               ),
             ],
           ),

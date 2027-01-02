@@ -21,6 +21,9 @@ import '../models/avoided_point.dart';
 import '../widgets/avoided_map_overlay.dart';
 import '../services/routing_api_service.dart';
 import '../widgets/active_ride_panel.dart';
+import '../services/gpx_export_service.dart';
+import 'about_screen.dart';
+
 
 class HomeScreen extends StatefulWidget{
     const HomeScreen({super.key});
@@ -67,6 +70,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isReturnRoute = false;
   LatLng? _returnStartPoint;
   final List<LatLng> _drivenPoints = [];
+  final GpxExportService _gpxExportService = GpxExportService();
+  bool _isExportingGpx = false;
   String get _rideGpsStatusText {
     if (!_hasLocationPermission) return 'Brak uprawnień do GPS';
     if (_gpsStreamError) return 'Problem z odczytem GPS';
@@ -543,102 +548,131 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _executeEmergencyReturn() async {
-  if (_isGeneratingRoute) return;
+    if (_isGeneratingRoute) return;
 
-  final destinationStart = _rideStartPoint ?? _effectiveStartPoint;
-  if (destinationStart == null) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Brak zapisanego punktu startu pętli.'),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-    return;
-  }
-
-  setState(() => _isGeneratingRoute = true);
-
-  try {
-    final currentStart = await _captureCurrentPositionForReturn();
-    if (!mounted) return;
-    if (currentStart == null) {
+    final destinationStart = _rideStartPoint ?? _effectiveStartPoint;
+    if (destinationStart == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Brak sygnału GPS — nie udało się pobrać bieżącej pozycji.'),
+          content: Text('Brak zapisanego punktu startu pętli.'),
           behavior: SnackBarBehavior.floating,
         ),
       );
       return;
     }
 
-    final returnRoute = await _routingApi.generateReturnRoute(
-      startPoint: destinationStart,
-      currentPosition: currentStart,
-      profile: _selectedProfile,
-      drivenPoints: List<LatLng>.from(_drivenPoints),
-      avoidedPoints: _avoidedPoints,
-    );
-    if (!mounted) return;
+    setState(() => _isGeneratingRoute = true);
 
-    final (pts, distancesFromStartM) = _extractRouteProgress(returnRoute);
+    try {
+      final currentStart = await _captureCurrentPositionForReturn();
+      if (!mounted) return;
+      if (currentStart == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Brak sygnału GPS — nie udało się pobrać bieżącej pozycji.'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
 
-    setState(() {
-      _activeRoute = returnRoute;
-      _isReturnRoute = true;
-      _returnStartPoint = currentStart;
-      _rideRoutePoints = pts;
-      _rideCumDistM = distancesFromStartM;
-      _rideProgressIdx = 0;
-      _remainingKm = distancesFromStartM.isNotEmpty && distancesFromStartM.last > 0
-          ? distancesFromStartM.last / 1000.0
-          : returnRoute.distanceKm;
-      _lastAcceptedRidePos = currentStart;
-      _followUser = false; 
-      _routeError = null;
-    });
+      final returnRoute = await _routingApi.generateReturnRoute(
+        startPoint: destinationStart,
+        currentPosition: currentStart,
+        profile: _selectedProfile,
+        drivenPoints: List<LatLng>.from(_drivenPoints),
+        avoidedPoints: _avoidedPoints,
+      );
+      if (!mounted) return;
 
-    final bounds = returnRoute.effectiveBounds;
-    if (bounds != null) {
-      _mapController.fitCamera(
-        CameraFit.bounds(
-          bounds: bounds,
-          padding: const EdgeInsets.fromLTRB(36, 90, 36, 230),
+      final (pts, distancesFromStartM) = _extractRouteProgress(returnRoute);
+
+      setState(() {
+        _activeRoute = returnRoute;
+        _isReturnRoute = true;
+        _returnStartPoint = currentStart;
+        _rideRoutePoints = pts;
+        _rideCumDistM = distancesFromStartM;
+        _rideProgressIdx = 0;
+        _remainingKm = distancesFromStartM.isNotEmpty && distancesFromStartM.last > 0
+            ? distancesFromStartM.last / 1000.0
+            : returnRoute.distanceKm;
+        _lastAcceptedRidePos = currentStart;
+        _followUser = false; 
+        _routeError = null;
+      });
+
+      final bounds = returnRoute.effectiveBounds;
+      if (bounds != null) {
+        _mapController.fitCamera(
+          CameraFit.bounds(
+            bounds: bounds,
+            padding: const EdgeInsets.fromLTRB(36, 90, 36, 230),
+          ),
+        );
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Wyznaczono powrót do startu (${returnRoute.distanceKm.toStringAsFixed(1)} km).',
+          ),
+          behavior: SnackBarBehavior.floating,
         ),
       );
-    }
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Wyznaczono powrót do startu (${returnRoute.distanceKm.toStringAsFixed(1)} km).',
+    } on RouteGenerationError catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFFDC2626),
         ),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  } on RouteGenerationError catch (e) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(e.message),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFFDC2626),
-      ),
-    );
-  } catch (_) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(RouteGenerationError.network().message),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: const Color(0xFFDC2626),
-      ),
-    );
-  } finally {
-    if (mounted) {
-      setState(() => _isGeneratingRoute = false);
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(RouteGenerationError.network().message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFFDC2626),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isGeneratingRoute = false);
+      }
     }
   }
-}
+  Future<void> _exportRouteToGpx() async {
+    final route = _activeRoute;
+    if (route == null || _isExportingGpx) return;
+
+    setState(() => _isExportingGpx = true);
+    try {
+      await _gpxExportService.exportAndShare(route);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Nie udało się wyeksportować trasy do pliku GPX.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingGpx = false);
+      }
+    }
+  }
+  
+
+  void _openAboutScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const AboutScreen()),
+    );
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -726,7 +760,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
               Padding(
-                padding: EdgeInsets.only(bottom: _isRiding ? 210 : 395),
+                padding: EdgeInsets.only(
+                  bottom: _isRiding ? 210 : (_activeRoute != null ? 300 : 365),
+                ),
                 child: RichAttributionWidget(
                   alignment: AttributionAlignment.bottomLeft,
                   attributions: [
@@ -745,42 +781,138 @@ class _HomeScreenState extends State<HomeScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if(!_isRiding)...[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.95),
-                        borderRadius: BorderRadius.circular(20),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.1),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
                           ),
-                        ],
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 8,
-                            height: 8,
-                            decoration: BoxDecoration(
-                              color: _currentPosition != null ? AppTheme.trailEmerald : Colors.red,
-                              shape: BoxShape.circle,
+                          decoration: BoxDecoration(
+                            color: Colors.white.withValues(alpha: 0.95),
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.1),
+                                blurRadius: 8,
+                                offset: const Offset(0, 2),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: _currentPosition != null
+                                      ? AppTheme.trailEmerald
+                                      : Colors.red,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                _currentPosition != null
+                                    ? 'Lokalizacja GPS aktywna'
+                                    : 'Szukanie lokalizacji GPS...',
+                                style: const TextStyle(
+                                  color: AppTheme.deepNavy,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Spacer(),
+                        if (_activeRoute != null) ...[
+                          Material(
+                            color: Colors.white.withValues(alpha: 0.95),
+                            borderRadius: BorderRadius.circular(14),
+                            elevation: 3,
+                            shadowColor: Colors.black.withValues(alpha: 0.14),
+                            child: InkWell(
+                              onTap: _isExportingGpx ? null : _exportRouteToGpx,
+                              borderRadius: BorderRadius.circular(14),
+                              child: Tooltip(
+                                message: 'Eksportuj trasę do GPX',
+                                child: SizedBox(
+                                  width: 40,
+                                  height: 40,
+                                  child: Center(
+                                    child: _isExportingGpx
+                                        ? const SizedBox(
+                                            width: 18,
+                                            height: 18,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: AppTheme.deepNavy,
+                                            ),
+                                          )
+                                        : Image.asset(
+                                            'assets/icons/gpx_export.png',
+                                            width: 21,
+                                            height: 21,
+                                            color: AppTheme.deepNavy,
+                                            errorBuilder: (_, __, ___) =>
+                                                const Icon(
+                                              Icons.file_download_outlined,
+                                              color: AppTheme.deepNavy,
+                                              size: 21,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
                           const SizedBox(width: 8),
-                          Text(
-                            _currentPosition != null ? 'Lokalizacja GPS aktywna' : 'Szukanie lokalizacji GPS...',
-                            style: const TextStyle(
-                              color: AppTheme.deepNavy,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                        ],
+                        Material(
+                          color: Colors.white.withValues(alpha: 0.95),
+                          borderRadius: BorderRadius.circular(14),
+                          elevation: 3,
+                          shadowColor: Colors.black.withValues(alpha: 0.14),
+                          child: PopupMenuButton<String>(
+                            tooltip: 'Więcej opcji',
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            onSelected: (value) {
+                              if (value == 'about') {
+                                _openAboutScreen();
+                              }
+                            },
+                            itemBuilder: (context) => const [
+                              PopupMenuItem<String>(
+                                value: 'about',
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.info_outline_rounded,
+                                      size: 20,
+                                      color: AppTheme.deepNavy,
+                                    ),
+                                    SizedBox(width: 10),
+                                    Text('O aplikacji i licencjach'),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            child: const SizedBox(
+                              width: 40,
+                              height: 40,
+                              child: Icon(
+                                Icons.more_vert_rounded,
+                                color: AppTheme.deepNavy,
+                                size: 22,
+                              ),
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 10),
 

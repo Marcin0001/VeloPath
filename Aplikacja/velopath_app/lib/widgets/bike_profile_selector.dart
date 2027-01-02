@@ -98,17 +98,6 @@ class BikeProfileSelector extends StatelessWidget{
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height:2),
-                    Text(
-                      isCity
-                          ? 'Przewyższenia: minimalne, trasa omija strome podjazdy.'
-                          : 'Przewyższenia: podwyższona tolerancja na podjazdy i zjazdy.',
-                      style: const TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontSize: 12,
-                        height: 1.35,
-                      ),
-                    ),
                   ],
                 ),
               ),
