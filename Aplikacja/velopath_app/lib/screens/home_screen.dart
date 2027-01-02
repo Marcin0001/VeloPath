@@ -23,7 +23,8 @@ import '../services/routing_api_service.dart';
 import '../widgets/active_ride_panel.dart';
 import '../services/gpx_export_service.dart';
 import 'about_screen.dart';
-
+import 'package:shared_preferences/shared_preferences.dart';
+import '../widgets/welcome_legal_overlay.dart';
 
 class HomeScreen extends StatefulWidget{
     const HomeScreen({super.key});
@@ -69,6 +70,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Duration _elapsedRideTime = Duration.zero;
   bool _isReturnRoute = false;
   LatLng? _returnStartPoint;
+  static const String _legalAcceptedKey = 'legal_disclaimer_accepted_v1';
+  bool _legalLoaded = false;
+  bool _hasAcceptedLegal = false;
   final List<LatLng> _drivenPoints = [];
   final GpxExportService _gpxExportService = GpxExportService();
   bool _isExportingGpx = false;
@@ -108,8 +112,38 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _checkInitialPermission();
+    _loadLegalAcceptance();
   }
+
+  Future<void> _loadLegalAcceptance() async {
+    bool accepted = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      accepted = prefs.getBool(_legalAcceptedKey) ?? false;
+    } catch (_) {
+      accepted = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _hasAcceptedLegal = accepted;
+      _legalLoaded = true;
+    });
+    if (accepted) {
+      await _checkInitialPermission();
+    }
+  }
+
+Future<void> _acceptLegalNotice() async {
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_legalAcceptedKey, true);
+  } catch (_) {
+    // Pozwól przejść dalej w bieżącej sesji, nawet jeśli zapis zawiedzie
+  }
+  if (!mounted) return;
+  setState(() => _hasAcceptedLegal = true);
+  await _checkInitialPermission();
+}
   @override
   void dispose() {
     _positionStream?.cancel();
@@ -1161,14 +1195,20 @@ class _HomeScreenState extends State<HomeScreen> {
               onStartRide: _startRide,
             ),
           
-          if (!_hasLocationPermission)
-            LocationPermissionCard(
-              isPermanentlyDenied: _isPermanentlyDenied,
-              onRequestPermission: _requestLocationPermission,
-              onOpenSettings: () async {
-                await Geolocator.openAppSettings();
-              },
-            ),
+          if (_legalLoaded && _hasAcceptedLegal && !_hasLocationPermission)
+          LocationPermissionCard(
+            isPermanentlyDenied: _isPermanentlyDenied,
+            onRequestPermission: _requestLocationPermission,
+            onOpenSettings: () async {
+              await Geolocator.openAppSettings();
+            },
+          ),
+
+          if (_legalLoaded && !_hasAcceptedLegal)
+          WelcomeLegalOverlay(
+            onAccepted: _acceptLegalNotice,
+            onOpenAbout: _openAboutScreen,
+          ),
         ],
       ),
     ),
